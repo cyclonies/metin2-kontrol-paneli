@@ -1,0 +1,45 @@
+name: CI - Test & Quality Gate
+
+on:
+  push:
+    branches: [ master, main ]
+  pull_request:
+    branches: [ master, main ]
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        php-version: ['8.1', '8.2', '8.3']
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php-version }}
+          extensions: mbstring, pdo, pdo_mysql, curl, zip, json, phar
+          coverage: none
+
+      - name: Validate composer.json
+        run: composer validate --strict
+
+      - name: Install dependencies
+        run: composer install --prefer-dist --no-progress --no-interaction
+
+      - name: PHP Syntax Lint
+        run: |
+          find app api auth index.php panel.php install.php -name "*.php" -print0 | xargs -0 -n1 php -l
+
+      - name: Node.js Syntax Lint
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: |
+          node --check assets/js/panel.js
+
+      - name: Run Test Suite
+        run: php tests/run.php

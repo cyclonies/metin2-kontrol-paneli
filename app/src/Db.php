@@ -1,0 +1,287 @@
+<?php
+/*
+ * Kontrol Merkezi — Metin2 Sunucu Paneli
+ */
+declare(strict_types=1);
+
+namespace M2;
+
+use InvalidArgumentException;
+use PDO;
+use PDOException;
+use RuntimeException;
+use Throwable;
+
+/** MySQL / MariaDB access. Connection details come from app/config.local.php (written by the installer). */
+final class Db
+{
+    private static ?PDO $pdo = null;
+
+    public static function configured(): bool
+    {
+        $c = Config::get('db');
+        return is_array($c) && !empty($c['host']) && !empty($c['name']) && isset($c['user']);
+    }
+
+    public static function pdo(): PDO
+    {
+        if (self::$pdo !== null) {
+            return self::$pdo;
+        }
+        if (!self::configured()) {
+            throw new RuntimeException('Database is not configured. Run the installer (kurulum).');
+        }
+        $c = Config::get('db');
+        self::$pdo = self::connect(
+            (string) $c['host'], (int) ($c['port'] ?? 3306), (string) $c['name'],
+            (string) $c['user'], (string) ($c['pass'] ?? '')
+        );
+        self::migrate();
+        return self::$pdo;
+    }
+
+    /** Opens a connection; $dbName = null connects to the server only (used by the installer). */
+    public static function connect(string $host, int $port, ?string $dbName, string $user, string $pass): PDO
+    {
+        $dsn = "mysql:host=$host;port=$port;charset=utf8mb4" . ($dbName !== null ? ';dbname=' . $dbName : '');
+        $pdo = new PDO($dsn, $user, $pass, [
+            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+            PDO::ATTR_EMULATE_PREPARES => false,
+            PDO::ATTR_STRINGIFY_FETCHES => false,
+            PDO::ATTR_TIMEOUT => 5,
+        ]);
+        $pdo->exec("SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci, time_zone = '+00:00', "
+            . "sql_mode = 'STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'");
+        return $pdo;
+    }
+
+    /** Lets the installer reuse its own connection. */
+    public static function use(PDO $pdo): void
+    {
+        self::$pdo = $pdo;
+    }
+
+    public static function all(string $sql, array $params = []): array
+    {
+        $st = self::pdo()->prepare($sql);
+        $st->execute($params);
+        return $st->fetchAll();
+    }
+
+    public static function one(string $sql, array $params = []): ?array
+    {
+        $st = self::pdo()->prepare($sql);
+        $st->execute($params);
+        $row = $st->fetch();
+        return $row === false ? null : $row;
+    }
+
+    public static function value(string $sql, array $params = []): mixed
+    {
+        $st = self::pdo()->prepare($sql);
+        $st->execute($params);
+        $v = $st->fetchColumn();
+        return $v === false ? null : $v;
+    }
+
+    public static function exec(string $sql, array $params = []): int
+    {
+        $st = self::pdo()->prepare($sql);
+        $st->execute($params);
+        return $st->rowCount();
+    }
+
+    public static function insert(string $table, array $data): int
+    {
+        self::assertIdent($table, ...array_keys($data));
+        $cols = implode(', ', array_map(static fn($c) => "`$c`", array_keys($data)));
+        $marks = implode(', ', array_fill(0, count($data), '?'));
+        self::exec("INSERT INTO `$table` ($cols) VALUES ($marks)", array_values($data));
+        return (int) self::pdo()->lastInsertId();
+    }
+
+    public static function update(string $table, array $data, string $where, array $params = []): int
+    {
+        if (!$data) {
+            return 0;
+        }
+        self::assertIdent($table, ...array_keys($data));
+        $set = implode(', ', array_map(static fn($c) => "`$c` = ?", array_keys($data)));
+        return self::exec("UPDATE `$table` SET $set WHERE $where", [...array_values($data), ...$params]);
+    }
+
+    public static function tx(callable $fn): mixed
+    {
+        $pdo = self::pdo();
+        if ($pdo->inTransaction()) {
+            return $fn();
+        }
+        $pdo->beginTransaction();
+        try {
+            $result = $fn();
+            $pdo->commit();
+            return $result;
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    public static function isDuplicate(PDOException $e): bool
+    {
+        return ($e->errorInfo[1] ?? null) === 1062;
+    }
+
+    private static function assertIdent(string ...$names): void
+    {
+        foreach ($names as $n) {
+            if (!preg_match('/^[a-z_][a-z0-9_]*$/', $n)) {
+                throw new InvalidArgumentException("Invalid SQL identifier: $n");
+            }
+        }
+    }
+
+    /* ------------------------------------------------------------------ schema */
+
+    private const TABLE_OPTS = 'ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci';
+
+    /** @return array<int, string[]> */
+    private static function migrations(): array
+    {
+        $o = self::TABLE_OPTS;
+        return [
+            1 => [
+                "CREATE TABLE IF NOT EXISTS users (
+                    id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                    username VARCHAR(32) NOT NULL,
+                    display_name VARCHAR(60) NOT NULL,
+                    email VARCHAR(190) NULL,
+                    password_hash VARCHAR(255) NULL,
+                    role ENUM('admin','operator','viewer') NOT NULL,
+                    is_active TINYINT(1) NOT NULL DEFAULT 1,
+                    avatar VARCHAR(80) NULL,
+                    totp_secret TEXT NULL,
+                    totp_enabled TINYINT(1) NOT NULL DEFAULT 0,
+                    totp_last_step BIGINT NOT NULL DEFAULT 0,
+                    recovery_codes TEXT NULL,
+                    google_sub VARCHAR(64) NULL,
+                    must_change_password TINYINT(1) NOT NULL DEFAULT 0,
+                    session_epoch INT UNSIGNED NOT NULL DEFAULT 1,
+                    failed_logins INT UNSIGNED NOT NULL DEFAULT 0,
+                    locked_until BIGINT NULL,
+                    last_login_at BIGINT NULL,
+                    last_login_ip VARCHAR(45) NULL,
+                    created_at BIGINT NOT NULL,
+                    updated_at BIGINT NOT NULL,
+                    UNIQUE KEY uq_users_username (username),
+                    UNIQUE KEY uq_users_email (email),
+                    UNIQUE KEY uq_users_google (google_sub)
+                ) $o",
+                "CREATE TABLE IF NOT EXISTS login_attempts (
+                    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                    ip VARCHAR(45) NOT NULL,
+                    username VARCHAR(190) NULL,
+                    success TINYINT(1) NOT NULL,
+                    created_at BIGINT NOT NULL,
+                    KEY idx_login_ip (ip, created_at)
+                ) $o",
+                "CREATE TABLE IF NOT EXISTS audit_log (
+                    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                    user_id INT UNSIGNED NULL,
+                    username VARCHAR(32) NULL,
+                    ip VARCHAR(45) NULL,
+                    action VARCHAR(64) NOT NULL,
+                    target VARCHAR(500) NULL,
+                    details TEXT NULL,
+                    created_at BIGINT NOT NULL,
+                    KEY idx_audit_created (created_at),
+                    KEY idx_audit_user (user_id, id)
+                ) $o",
+                "CREATE TABLE IF NOT EXISTS servers (
+                    id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                    name VARCHAR(60) NOT NULL,
+                    host VARCHAR(255) NOT NULL DEFAULT '',
+                    port INT UNSIGNED NOT NULL DEFAULT 22,
+                    username VARCHAR(64) NOT NULL DEFAULT '',
+                    auth_type ENUM('key','password') NOT NULL DEFAULT 'key',
+                    secret_enc MEDIUMTEXT NULL,
+                    passphrase_enc TEXT NULL,
+                    host_key VARCHAR(120) NULL,
+                    profile MEDIUMTEXT NULL,
+                    created_at BIGINT NOT NULL,
+                    updated_at BIGINT NOT NULL
+                ) $o",
+                "CREATE TABLE IF NOT EXISTS user_commands (
+                    id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                    user_id INT UNSIGNED NOT NULL,
+                    title VARCHAR(60) NOT NULL,
+                    cmd TEXT NOT NULL,
+                    cat VARCHAR(40) NOT NULL DEFAULT 'Genel',
+                    descr VARCHAR(140) NOT NULL DEFAULT '',
+                    danger TINYINT(1) NOT NULL DEFAULT 0,
+                    created_at BIGINT NOT NULL,
+                    updated_at BIGINT NOT NULL,
+                    KEY idx_user_commands_user (user_id),
+                    CONSTRAINT fk_user_commands_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+                ) $o",
+                "CREATE TABLE IF NOT EXISTS settings (
+                    name VARCHAR(64) NOT NULL PRIMARY KEY,
+                    value MEDIUMTEXT NOT NULL
+                ) $o",
+            ],
+            2 => [
+                "CREATE TABLE IF NOT EXISTS update_history (
+                    id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                    version_from VARCHAR(32) NOT NULL,
+                    version_to VARCHAR(32) NOT NULL,
+                    status ENUM('success','failed','rollback') NOT NULL,
+                    actor VARCHAR(64) NOT NULL DEFAULT '',
+                    backup_file VARCHAR(255) NULL,
+                    error_msg TEXT NULL,
+                    created_at BIGINT NOT NULL,
+                    KEY idx_update_history_created (created_at)
+                ) $o",
+            ],
+        ];
+    }
+
+    public static function latestVersion(): int
+    {
+        return max(array_keys(self::migrations()));
+    }
+
+    /** Applies pending migrations. A named lock keeps concurrent requests from racing. */
+    public static function migrate(): void
+    {
+        $pdo = self::$pdo ?? self::pdo();
+        $pdo->exec("CREATE TABLE IF NOT EXISTS schema_migrations (
+            version INT UNSIGNED NOT NULL PRIMARY KEY,
+            applied_at BIGINT NOT NULL
+        ) " . self::TABLE_OPTS);
+        $current = (int) $pdo->query('SELECT COALESCE(MAX(version), 0) FROM schema_migrations')->fetchColumn();
+        if ($current >= self::latestVersion()) {
+            return;
+        }
+        if ((int) $pdo->query("SELECT GET_LOCK('panel_migrate', 30)")->fetchColumn() !== 1) {
+            throw new RuntimeException('Database migration lock could not be acquired.');
+        }
+        try {
+            $current = (int) $pdo->query('SELECT COALESCE(MAX(version), 0) FROM schema_migrations')->fetchColumn();
+            foreach (self::migrations() as $version => $statements) {
+                if ($version <= $current) {
+                    continue;
+                }
+                foreach ($statements as $sql) {
+                    $pdo->exec($sql); // DDL commits implicitly in MySQL; statements are idempotent
+                }
+                $st = $pdo->prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)');
+                $st->execute([$version, time()]);
+            }
+        } finally {
+            $pdo->query("SELECT RELEASE_LOCK('panel_migrate')");
+        }
+    }
+}

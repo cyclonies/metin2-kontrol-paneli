@@ -1,0 +1,72 @@
+name: Release & Distribution Build
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup PHP 8.2
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: mbstring, pdo, pdo_mysql, curl, zip, json, phar
+          coverage: none
+
+      - name: Install dependencies (production)
+        run: composer install --prefer-dist --no-dev --optimize-autoloader --no-interaction
+
+      - name: Generate fresh integrity manifest
+        run: |
+          php -r "require 'app/bootstrap.php'; file_put_contents('app/manifest.json', json_encode(M2\Integrity::generateManifest(), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));"
+
+      - name: Build clean distribution package
+        run: |
+          TAG_NAME="${GITHUB_REF#refs/tags/}"
+          VERSION="${TAG_NAME#v}"
+          ZIP_NAME="panel-release-${VERSION}.zip"
+          
+          # Create clean release archive excluding sensitive configs, git, and dev tests
+          zip -r "${ZIP_NAME}" . \
+            -x "*.git*" \
+            -x "tests/*" \
+            -x "storage/backups/*" \
+            -x "storage/sessions/*" \
+            -x "storage/logs/*" \
+            -x "storage/tmp/*" \
+            -x "storage/update.lock" \
+            -x "storage/maintenance.flag" \
+            -x "storage/app.key" \
+            -x "app/config.local.php" \
+            -x ".env*" \
+            -x "node_modules/*" \
+            -x ".phpunit.cache/*" \
+            -x "phpunit.xml*"
+
+          # Generate SHA-256 checksums
+          sha256sum "${ZIP_NAME}" > checksums.sha256
+          sha256sum app/manifest.json >> checksums.sha256
+          
+          echo "ZIP_NAME=${ZIP_NAME}" >> $GITHUB_ENV
+          echo "VERSION=${VERSION}" >> $GITHUB_ENV
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "Kontrol Merkezi v${{ env.VERSION }}"
+          draft: false
+          prerelease: contains(github.ref, '-beta') || contains(github.ref, '-rc')
+          generate_release_notes: true
+          files: |
+            ${{ env.ZIP_NAME }}
+            app/manifest.json
+            checksums.sha256

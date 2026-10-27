@@ -1,0 +1,839 @@
+<?php
+/*
+ * Kontrol Merkezi — Metin2 Sunucu Paneli
+ */
+declare(strict_types=1);
+
+namespace M2;
+
+use M2\Http\ApiError;
+use Throwable;
+
+/**
+ * Server DevOps & Troubleshooting:
+ * - Syserr radar & multi-core log inspection
+ * - GDB core dump (crash) detector and backtrace analysis
+ * - Single-file quest compiler (qc)
+ * - Backup vault (list, create, download)
+ * - Watchdog (auto-restart self-healing)
+ */
+final class Operations
+{
+    /* =====================================================================
+       1. Syserr Radar & Inspection
+       ===================================================================== */
+
+    /**
+     * Inspects syserr across all configured cores in a single roundtrip.
+     * Returns file size, modification time, and tail lines.
+     */
+    public static function syserrOverview(Ssh $ssh): array
+    {
+        $p = Servers::profile($ssh->server);
+        $cores = Profile::cores($p);
+        $paths = [];
+        foreach ($cores as $c) {
+            $paths[$c['name']] = $c['path'];
+        }
+
+        if (empty($paths)) {
+            return ['cores' => [], 'total_errors' => 0, 'error_cores_count' => 0];
+        }
+
+        $lines = [];
+        foreach ($paths as $name => $path) {
+            $qPath = Ssh::q($path . '/syserr');
+            $qName = Ssh::q($name);
+            $lines[] = 'if [ -f ' . $qPath . ' ]; then '
+                . 'sz=$(stat -f %z ' . $qPath . ' 2>/dev/null || stat -c %s ' . $qPath . ' 2>/dev/null || echo 0); '
+                . 'mt=$(stat -f %m ' . $qPath . ' 2>/dev/null || stat -c %Y ' . $qPath . ' 2>/dev/null || echo 0); '
+                . 'tl=$(tail -n 8 ' . $qPath . ' 2>/dev/null | tr "\n" "\t"); '
+                . 'printf "%s\t%s\t%s\t%s\n" ' . $qName . ' "$sz" "$mt" "$tl"; '
+                . 'else printf "%s\t0\t0\t\n" ' . $qName . '; fi';
+        }
+
+        $cmd = implode("\n", $lines);
+        $res = $ssh->run($cmd, 25);
+        $out = trim($res['out']);
+
+        $coresData = [];
+        $totalErrors = 0;
+        $errorCoresCount = 0;
+
+        foreach (preg_split('/\R/', $out) ?: [] as $line) {
+            if ($line === '') {
+                continue;
+            }
+            $cols = explode("\t", $line);
+            $name = $cols[0] ?? '';
+            $size = isset($cols[1]) && ctype_digit(trim($cols[1])) ? (int) trim($cols[1]) : 0;
+            $mtime = isset($cols[2]) && ctype_digit(trim($cols[2])) ? (int) trim($cols[2]) : 0;
+            $tail = array_slice($cols, 3);
+            $preview = array_values(array_filter(array_map('trim', $tail)));
+
+            if ($size > 0) {
+                $totalErrors += $size;
+                $errorCoresCount++;
+            }
+
+            $coresData[$name] = [
+                'name' => $name,
+                'path' => $paths[$name] ?? '',
+                'size' => $size,
+                'size_fmt' => self::formatBytes($size),
+                'mtime' => $mtime,
+                'has_error' => $size > 0,
+                'preview' => $preview,
+            ];
+        }
+
+        return [
+            'cores' => $coresData,
+            'total_size' => $totalErrors,
+            'total_size_fmt' => self::formatBytes($totalErrors),
+            'error_cores_count' => $errorCoresCount,
+            'checked_at' => time(),
+        ];
+    }
+
+    /** Clears syserr files across all cores in a single command. */
+    public static function clearAllSyserr(Ssh $ssh, array $actor): array
+    {
+        $p = Servers::profile($ssh->server);
+        $cores = Profile::cores($p);
+        $cmds = [];
+        foreach ($cores as $c) {
+            $cmds[] = ': > ' . Ssh::q($c['path'] . '/syserr') . ' 2>/dev/null';
+        }
+        if ($cmds) {
+            $ssh->run(implode('; ', $cmds), 20);
+        }
+        Audit::log('syserr.clear_all', $actor, null, ['count' => count($cores)]);
+        return self::syserrOverview($ssh);
+    }
+
+    /* =====================================================================
+       2. GDB Core Dump (Crash) Detection & Backtrace
+       ===================================================================== */
+
+    /** Scans the server root and core folders for .core dump files. */
+    public static function crashList(Ssh $ssh): array
+    {
+        $p = Servers::profile($ssh->server);
+        $root = Profile::get('root', $p);
+        $srv = Profile::get('srv', $p);
+
+        // Find core files in root and srv
+        $cmd = 'find ' . Ssh::q($srv) . ' ' . Ssh::q($root) . ' -maxdepth 5 -type f \( -name "*.core" -o -name "core" \) 2>/dev/null | head -n 30 | while IFS= read -r f; do '
+            . 'printf "%s\t%s\t%s\n" "$f" "$(stat -f %z "$f" 2>/dev/null || stat -c %s "$f" 2>/dev/null || echo 0)" "$(stat -f %m "$f" 2>/dev/null || stat -c %Y "$f" 2>/dev/null || echo 0)"; '
+            . 'done';
+
+        $res = $ssh->run($cmd, 25);
+        $cores = [];
+        foreach (preg_split('/\R/', trim($res['out'])) ?: [] as $l) {
+            if ($l === '') {
+                continue;
+            }
+            $cols = explode("\t", $l);
+            if (count($cols) >= 3) {
+                $path = $cols[0];
+                $size = (int) $cols[1];
+                $mtime = (int) $cols[2];
+                $dir = dirname($path);
+
+                // Guess matching binary (game, db, or local symlink)
+                $bin = self::guessBinaryForCore($dir, $p);
+
+                $cores[] = [
+                    'path' => $path,
+                    'name' => basename($path),
+                    'dir' => $dir,
+                    'size' => $size,
+                    'size_fmt' => self::formatBytes($size),
+                    'mtime' => $mtime,
+                    'time_fmt' => date('Y-m-d H:i:s', $mtime),
+                    'bin' => $bin,
+                ];
+            }
+        }
+
+        // Check if GDB is installed
+        $hasGdb = trim($ssh->run('which gdb 2>/dev/null || echo ""', 5)['out']) !== '';
+
+        return [
+            'has_gdb' => $hasGdb,
+            'cores' => $cores,
+            'count' => count($cores),
+        ];
+    }
+
+    /** Runs GDB batch backtrace on a selected core file. */
+    public static function crashAnalyze(Ssh $ssh, string $coreFile): array
+    {
+        $p = Servers::profile($ssh->server);
+        $root = Profile::get('root', $p);
+        $coreFile = trim($coreFile);
+
+        if (!str_starts_with($coreFile, '/') || str_contains($coreFile, '..') || !str_starts_with($coreFile, rtrim($root, '/') . '/')) {
+            throw ApiError::validation('file', 'Geçersiz core dump yolu.');
+        }
+
+        $dir = dirname($coreFile);
+        $bin = self::guessBinaryForCore($dir, $p);
+        if ($bin === null) {
+            throw new ApiError('Bu core dump için çalıştırılabilir ikili (game/db binary) bulunamadı.', 404, 'bin_missing');
+        }
+
+        // Run gdb batch bt
+        $gdbCmd = 'gdb -batch -ex "bt" -ex "bt full" ' . Ssh::q($bin) . ' ' . Ssh::q($coreFile) . ' 2>&1 | head -n 150';
+        $res = $ssh->run($gdbCmd, 35);
+        $raw = trim($res['out']);
+
+        // Extract signal and top crashing frame
+        $signal = 'Bilinmeyen Hata';
+        if (preg_match('/Program terminated with signal (SIG\w+,\s*[^\n.]+)/i', $raw, $m)) {
+            $signal = trim($m[1]);
+        } elseif (preg_match('/(SIGSEGV|SIGABRT|SIGBUS|SIGFPE)/i', $raw, $m)) {
+            $signal = $m[1];
+        }
+
+        $topFrame = '';
+        if (preg_match('/#0\s+(?:0x[0-9a-fA-F]+\s+in\s+)?([^\n]+)/', $raw, $m)) {
+            $topFrame = trim($m[1]);
+        }
+
+        return [
+            'file' => $coreFile,
+            'bin' => $bin,
+            'signal' => $signal,
+            'top_frame' => $topFrame,
+            'output' => $raw,
+            'analyzed_at' => time(),
+        ];
+    }
+
+    /** Deletes a core dump file after inspection to save disk space. */
+    public static function crashDelete(Ssh $ssh, string $coreFile, array $actor): void
+    {
+        $p = Servers::profile($ssh->server);
+        $root = Profile::get('root', $p);
+        $coreFile = trim($coreFile);
+
+        if (!str_starts_with($coreFile, '/') || str_contains($coreFile, '..') || !str_starts_with($coreFile, rtrim($root, '/') . '/') || (!str_ends_with($coreFile, '.core') && basename($coreFile) !== 'core')) {
+            throw ApiError::validation('file', 'Geçersiz core dump yolu.');
+        }
+
+        $ssh->run('rm -f ' . Ssh::q($coreFile), 10);
+        Audit::log('crash.delete', $actor, $coreFile);
+    }
+
+    /* =====================================================================
+       3. Single-File Quest Compiler (Fast QC)
+       ===================================================================== */
+
+    /** Compiles a single .quest / .lua file inside the quest directory using qc. */
+    public static function questCompile(Ssh $ssh, string $questFile, array $actor): array
+    {
+        $p = Servers::profile($ssh->server);
+        $questDir = Profile::get('quest', $p);
+        $questFile = trim(ltrim($questFile, '/'));
+
+        if ($questFile === '' || str_contains($questFile, '..') || preg_match('/[\x00-\x1F\x7F]/', $questFile)) {
+            throw ApiError::validation('file', 'Geçersiz quest dosya adı.');
+        }
+
+        $qDir = Ssh::q($questDir);
+        $qFile = Ssh::q($questFile);
+
+        // Run qc in the quest dir (supports local ./qc or system qc)
+        $cmd = 'cd ' . $qDir . ' && if [ -f ./qc ]; then chmod u+x ./qc 2>/dev/null; QC="./qc"; else QC="qc"; fi && $QC ' . $qFile . ' 2>&1';
+        $res = $ssh->run($cmd, 30);
+        $out = trim($res['out']);
+
+        $hasError = preg_match('/(error|assertion failure|cannot open|syntax error|fail)/i', $out)
+            || str_contains($out, 'Error') || $res['code'] !== 0;
+
+        Audit::log('quest.compile', $actor, $questFile, ['success' => !$hasError]);
+
+        return [
+            'file' => $questFile,
+            'success' => !$hasError,
+            'output' => $out,
+            'code' => $res['code'],
+        ];
+    }
+
+    /* =====================================================================
+       4. Backup Vault (List, Create, Download, Restore)
+       ===================================================================== */
+
+    /** Lists existing database and file backups. */
+    public static function backupsList(Ssh $ssh): array
+    {
+        $p = Servers::profile($ssh->server);
+        $root = Profile::get('root', $p);
+        $dirs = [
+            $root . '/backup',
+            dirname($root) . '/baks',
+            '/var/backups',
+        ];
+
+        $qDirs = implode(' ', array_map([Ssh::class, 'q'], $dirs));
+        $cmd = 'find ' . $qDirs . ' -maxdepth 2 -type f \( -name "*.tar.gz" -o -name "*.tgz" -o -name "*.sql" -o -name "*.sql.gz" \) 2>/dev/null | head -n 50 | while IFS= read -r f; do '
+            . 'printf "%s\t%s\t%s\n" "$f" "$(stat -f %z "$f" 2>/dev/null || stat -c %s "$f" 2>/dev/null || echo 0)" "$(stat -f %m "$f" 2>/dev/null || stat -c %Y "$f" 2>/dev/null || echo 0)"; '
+            . 'done';
+
+        $res = $ssh->run($cmd, 25);
+        $backups = [];
+        foreach (preg_split('/\R/', trim($res['out'])) ?: [] as $l) {
+            if ($l === '') {
+                continue;
+            }
+            $cols = explode("\t", $l);
+            if (count($cols) >= 3) {
+                $path = $cols[0];
+                $size = (int) $cols[1];
+                $mtime = (int) $cols[2];
+                $name = basename($path);
+
+                $kind = str_contains($name, 'db') || str_ends_with($name, '.sql') || str_ends_with($name, '.sql.gz')
+                    ? 'database'
+                    : (str_contains($name, 'panel') ? 'panel' : 'files');
+
+                $backups[] = [
+                    'path' => $path,
+                    'name' => $name,
+                    'size' => $size,
+                    'size_fmt' => self::formatBytes($size),
+                    'mtime' => $mtime,
+                    'time_fmt' => date('Y-m-d H:i:s', $mtime),
+                    'kind' => $kind,
+                ];
+            }
+        }
+
+        // Sort newest first
+        usort($backups, static fn($a, $b) => $b['mtime'] <=> $a['mtime']);
+
+        return [
+            'backups' => $backups,
+            'count' => count($backups),
+        ];
+    }
+
+    /** Creates a backup using server's backup tools or mysqldump. */
+    public static function backupCreate(Ssh $ssh, string $type, array $actor): array
+    {
+        $p = Servers::profile($ssh->server);
+        $root = Profile::get('root', $p);
+        $date = date('Y-m-d_Hi');
+        $outDir = $root . '/backup';
+
+        if ($type === 'db') {
+            // Check if admin_panel.py has bak1 or dump mysqldump
+            $adminPanel = $root . '/main/admin_panel.py';
+            $hasAdminPanel = trim($ssh->run('test -f ' . Ssh::q($adminPanel) . ' && echo "1"', 5)['out']) === '1';
+            if ($hasAdminPanel) {
+                $cmd = 'mkdir -p ' . Ssh::q($outDir) . ' && cd ' . Ssh::q($root . '/main') . ' && python3 admin_panel.py bak1';
+                $res = $ssh->run($cmd, 90);
+            } else {
+                $mysql = Mysql::prepare($ssh, $actor);
+                $cnfFile = Ssh::q($mysql['file']);
+                $cmd = 'mkdir -p ' . Ssh::q($outDir) . ' && mysqldump --defaults-extra-file=' . $cnfFile . ' --all-databases 2>&1 | gzip > ' . Ssh::q($outDir . "/db_$date.sql.gz");
+                $res = $ssh->run($cmd, 90);
+            }
+        } elseif ($type === 'files') {
+            $cmd = 'mkdir -p ' . Ssh::q($outDir) . ' && '
+                . 'if [ -f ' . Ssh::q($root . '/main/admin_panel.py') . ' ]; then '
+                . 'cd ' . Ssh::q($root . '/main') . ' && python3 admin_panel.py bak2; '
+                . 'else tar -czf ' . Ssh::q($outDir . "/files_$date.tar.gz") . ' -C ' . Ssh::q($root) . ' --exclude="*.core" --exclude="syslog" --exclude="syserr" main; fi';
+            $res = $ssh->run($cmd, 180);
+        } else {
+            // Full panel backup
+            $script = System::backupScript($ssh, $actor)['script'];
+            $res = $ssh->run($script, 240);
+        }
+
+        $retention = (int) Settings::get('backup_retention_days', 0);
+        if ($retention > 0) {
+            self::applyRetention($ssh, $outDir, $retention);
+        }
+
+        Audit::log('backup.create', $actor, null, ['type' => $type, 'code' => $res['code']]);
+
+        return [
+            'success' => $res['code'] === 0,
+            'output' => trim($res['out']),
+            'list' => self::backupsList($ssh),
+        ];
+    }
+
+    public static function applyRetention(Ssh $ssh, string $backupDir, int $days): array
+    {
+        if ($days <= 0) {
+            return [];
+        }
+        $cmd = 'find ' . Ssh::q($backupDir) . ' -maxdepth 1 -type f \( -name "*.tar.gz" -o -name "*.tgz" -o -name "*.sql" -o -name "*.sql.gz" \) -mtime +' . (int) $days . ' 2>/dev/null';
+        $res = $ssh->run($cmd, 15);
+        $deleted = [];
+        foreach (preg_split('/\R/', trim($res['out'])) ?: [] as $file) {
+            $file = trim($file);
+            if ($file !== '') {
+                $ssh->run('rm -f ' . Ssh::q($file), 5);
+                $deleted[] = $file;
+            }
+        }
+        return $deleted;
+    }
+
+    /** Deletes an existing backup file. */
+    public static function backupDelete(Ssh $ssh, string $path, array $actor): void
+    {
+        $real = self::verifyBackupPath($ssh, $path);
+        $ssh->run('rm -rf ' . Ssh::q($real), 15);
+        Audit::log('backup.delete', $actor, $real);
+    }
+
+    /* =====================================================================
+       5. Watchdog Auto-Restart (Self-Healing)
+       ===================================================================== */
+
+    /**
+     * Read-only status inspection for Watchdog (side-effect free).
+     */
+    public static function watchdogStatus(Ssh $ssh): array
+    {
+        $enabled = (bool) Settings::get('watchdog_enabled');
+        if (!$enabled) {
+            return ['enabled' => false, 'restarted' => []];
+        }
+
+        $status = Status::collect($ssh);
+        $summary = $status['summary'];
+        $trackerFile = Config::storage('tmp/watchdog_restarts.json');
+        $tracker = is_file($trackerFile) ? (json_decode((string) file_get_contents($trackerFile), true) ?: []) : [];
+
+        $now = time();
+        $recent = [];
+        foreach ($tracker as $name => $times) {
+            if (array_filter((array) $times, static fn($t) => $t > $now - 900)) {
+                $recent[] = $name;
+            }
+        }
+
+        return [
+            'enabled' => true,
+            'summary' => $summary,
+            'restarted' => $recent,
+            'checked_at' => $now,
+        ];
+    }
+
+    /**
+     * Checks service health and recovers any stopped cores if Watchdog is enabled.
+     * Prevents restart loops via time-stamped tracker.
+     */
+    public static function watchdogTick(Ssh $ssh, array $actor): array
+    {
+        $enabled = (bool) Settings::get('watchdog_enabled');
+        if (!$enabled) {
+            return ['enabled' => false, 'restarted' => []];
+        }
+
+        $status = Status::collect($ssh);
+        $services = $status['services'];
+        $summary = $status['summary'];
+
+        // If whole server is stopped deliberately, do not force-start
+        if ($summary['state'] === 'stopped') {
+            return ['enabled' => true, 'state' => 'stopped', 'restarted' => []];
+        }
+
+        $restarted = [];
+        $trackerFile = Config::storage('tmp/watchdog_restarts.json');
+        $tracker = is_file($trackerFile) ? (json_decode((string) file_get_contents($trackerFile), true) ?: []) : [];
+        $now = time();
+
+        // Prune entries older than 15 minutes
+        foreach ($tracker as $name => $times) {
+            $tracker[$name] = array_values(array_filter($times, static fn($t) => $t > $now - 900));
+        }
+
+        foreach ($services as $s) {
+            if ($s['status'] === 'stopped') {
+                $name = $s['name'];
+                $attempts = $tracker[$name] ?? [];
+
+                // Max 3 automatic restarts per 15 min per service to prevent endless flapping
+                if (count($attempts) < 3) {
+                    $tracker[$name][] = $now;
+                    Control::service($ssh, $name, 'start', $actor);
+                    $restarted[] = $name;
+                    Audit::log('watchdog.recovered', $actor, $name, ['reason' => 'Service was stopped unexpectedly']);
+                }
+            }
+        }
+
+        file_put_contents($trackerFile, json_encode($tracker));
+
+        return [
+            'enabled' => true,
+            'summary' => $summary,
+            'restarted' => $restarted,
+            'checked_at' => $now,
+        ];
+    }
+
+    /** Compatibility alias for watchdogStatus */
+    public static function watchdogInspect(Ssh $ssh, array $actor): array
+    {
+        return self::watchdogStatus($ssh);
+    }
+
+    /* =====================================================================
+       6. Additional Quest, Diff & Performance Tools
+       ===================================================================== */
+
+    /** Lists all quest (.quest, .lua) files in the quest directory. */
+    public static function questList(Ssh $ssh): array
+    {
+        $p = Servers::profile($ssh->server);
+        $questDir = Profile::get('quest', $p);
+        $qDir = Ssh::q($questDir);
+        $cmd = 'find ' . $qDir . ' -maxdepth 3 -type f \( -name "*.quest" -o -name "*.lua" \) 2>/dev/null | sort | while IFS= read -r f; do '
+            . 'rel="${f#' . $questDir . '/}"; '
+            . 'sz=$(stat -f %z "$f" 2>/dev/null || stat -c %s "$f" 2>/dev/null || echo 0); '
+            . 'mt=$(stat -f %m "$f" 2>/dev/null || stat -c %Y "$f" 2>/dev/null || echo 0); '
+            . 'printf "%s\t%s\t%s\n" "$rel" "$sz" "$mt"; done';
+        $res = $ssh->run($cmd, 20);
+        $files = [];
+        foreach (preg_split('/\R/', trim($res['out'])) ?: [] as $line) {
+            if ($line === '') continue;
+            [$rel, $sz, $mt] = array_pad(explode("\t", $line, 3), 3, '0');
+            $files[] = [
+                'file' => $rel,
+                'name' => basename($rel),
+                'dir' => dirname($rel) === '.' ? '' : dirname($rel),
+                'size' => (int) $sz,
+                'size_fmt' => self::formatBytes((int) $sz),
+                'mtime' => (int) $mt,
+            ];
+        }
+        return ['dir' => $questDir, 'files' => $files, 'count' => count($files)];
+    }
+
+    /** Reads content of a quest file for inspection and fast edit (UTF-8 Turkish charset preservation). */
+    public static function questRead(Ssh $ssh, string $file, ?array $actor = null): array
+    {
+        if ($actor !== null && ($actor['role'] ?? '') === 'viewer' && Files::isSensitive($file)) {
+            throw new ApiError('İzleyici rolü hassas dosyaları görüntüleyemez.', 403, 'sensitive_file_restricted');
+        }
+        $p = Servers::profile($ssh->server);
+        $questDir = Profile::get('quest', $p);
+        $file = trim(ltrim($file, '/'));
+        if ($file === '' || str_contains($file, '..')) {
+            throw ApiError::validation('file', 'Geçersiz dosya.');
+        }
+        $full = $questDir . '/' . $file;
+        $res = $ssh->run('cat ' . Ssh::q($full), 15);
+        if ($res['code'] !== 0) {
+            throw ApiError::notFound("Dosya okunamadı: $file");
+        }
+        $t = Text::toUtf8($res['out']);
+        $ext = strtolower(pathinfo($file, PATHINFO_EXTENSION));
+        return [
+            'file' => $file,
+            'content' => $t['text'],
+            'encoding' => $t['encoding'],
+            'bom' => $t['bom'],
+            'lang' => ($ext === 'lua' ? 'lua' : 'quest'),
+            'path' => $full,
+        ];
+    }
+
+    /** Saves content of a quest file ensuring UTF-8 encoding with Turkish character preservation. */
+    public static function questSave(Ssh $ssh, string $file, string $content, array $actor): array
+    {
+        $p = Servers::profile($ssh->server);
+        $questDir = Profile::get('quest', $p);
+        $file = trim(ltrim($file, '/'));
+        if ($file === '' || str_contains($file, '..')) {
+            throw ApiError::validation('file', 'Geçersiz dosya.');
+        }
+        $full = $questDir . '/' . $file;
+        // Strip UTF-8 BOM if present (BOM causes Metin2 qc compiler to fail on line 1)
+        if (str_starts_with($content, "\xEF\xBB\xBF")) {
+            $content = substr($content, 3);
+        }
+        // Normalize line endings to Unix LF (\n). CRLF causes syntax errors in Metin2's qc lexer.
+        $content = str_replace(["\r\n", "\r"], "\n", $content);
+
+        // Backup old version as .m2panel.bak before overwrite
+        $ssh->run('cp -p ' . Ssh::q($full) . ' ' . Ssh::q($full . '.m2panel.bak') . ' 2>/dev/null', 10);
+        // Clean UTF-8 string write (Turkish character support)
+        $ok = $ssh->putAtomic($full, $content);
+        if (!$ok) {
+            throw new ApiError('Quest dosyası kaydedilemedi.', 500);
+        }
+        Audit::log('quest.save', $actor, $file);
+        return ['saved' => true, 'file' => $file];
+    }
+
+    /** Compares two files on the server (or file vs backup) using diff -u. */
+    public static function fileDiff(Ssh $ssh, string $file1, ?string $file2, ?array $actor = null): array
+    {
+        $p = Servers::profile($ssh->server);
+        $root = Profile::get('root', $p);
+
+        $norm1 = self::normalizeDiffPath($file1, $root);
+        self::verifyDiffPathInsideRoot($ssh, $norm1, $root);
+
+        if ($file2 === null || trim($file2) === '') {
+            $norm2 = $norm1 . '.m2panel.bak';
+        } else {
+            $norm2 = self::normalizeDiffPath($file2, $root);
+            self::verifyDiffPathInsideRoot($ssh, $norm2, $root);
+        }
+
+        if ($actor !== null && ($actor['role'] ?? '') === 'viewer') {
+            if (Files::isSensitive($norm1) || Files::isSensitive($norm2)) {
+                throw new ApiError('İzleyici rolü hassas dosyaları karşılaştıramaz.', 403, 'sensitive_file_restricted');
+            }
+        }
+
+        $cmd = 'diff -u ' . Ssh::q($norm2) . ' ' . Ssh::q($norm1);
+        $res = $ssh->run($cmd, 15);
+        $raw = $res['out'];
+
+        $lines = [];
+        $added = 0;
+        $removed = 0;
+        foreach (preg_split('/\R/', $raw) ?: [] as $l) {
+            if (str_starts_with($l, '---') || str_starts_with($l, '+++')) {
+                $lines[] = ['type' => 'header', 'text' => $l];
+            } elseif (str_starts_with($l, '@@')) {
+                $lines[] = ['type' => 'hunk', 'text' => $l];
+            } elseif (str_starts_with($l, '+')) {
+                $added++;
+                $lines[] = ['type' => 'add', 'text' => substr($l, 1)];
+            } elseif (str_starts_with($l, '-')) {
+                $removed++;
+                $lines[] = ['type' => 'del', 'text' => substr($l, 1)];
+            } else {
+                $lines[] = ['type' => 'ctx', 'text' => str_starts_with($l, ' ') ? substr($l, 1) : $l];
+            }
+        }
+
+        return [
+            'file1' => $norm1,
+            'file2' => $norm2,
+            'has_diff' => !empty($lines),
+            'added' => $added,
+            'removed' => $removed,
+            'lines' => $lines,
+            'raw' => $raw,
+        ];
+    }
+
+    public static function normalizeDiffPath(string $path, string $root): string
+    {
+        $path = trim($path);
+        if ($path === '' || preg_match('/[\x00-\x1F\x7F]/', $path) || strlen($path) > 4096) {
+            throw ApiError::validation('path', 'Geçersiz dosya yolu.');
+        }
+        if ($path[0] !== '/') {
+            $path = $root . '/' . $path;
+        }
+        $parts = [];
+        foreach (explode('/', $path) as $seg) {
+            if ($seg === '' || $seg === '.') {
+                continue;
+            }
+            if ($seg === '..') {
+                array_pop($parts);
+                continue;
+            }
+            $parts[] = $seg;
+        }
+        $norm = '/' . implode('/', $parts);
+        $rootClean = rtrim($root, '/');
+        if ($norm !== $rootClean && !str_starts_with($norm, $rootClean . '/')) {
+            throw new ApiError('Dosya yolu oyun kök dizininin (' . $root . ') dışında olamaz.', 403, 'outside_root');
+        }
+        return $norm;
+    }
+
+    public static function verifyDiffPathInsideRoot(Ssh $ssh, string $path, string $root): void
+    {
+        $sftp = $ssh->c;
+        if ($sftp instanceof \phpseclib3\Net\SFTP) {
+            $target = $sftp->file_exists($path) ? $path : dirname($path);
+            $real = $sftp->realpath($target);
+            if ($real !== false) {
+                $rootReal = $sftp->realpath($root) ?: $root;
+                $r1 = rtrim($rootReal, '/');
+                $r2 = rtrim($root, '/');
+                $in = ($real === $r1 || str_starts_with($real, $r1 . '/') || $real === $r2 || str_starts_with($real, $r2 . '/'));
+                if (!$in) {
+                    throw new ApiError('Bu konum symlink üzerinden oyun kök dizininin dışına çıkıyor.', 403, 'outside_root');
+                }
+            }
+        }
+    }
+
+    public static function verifyBackupPath(Ssh $ssh, string $path): string
+    {
+        $p = Servers::profile($ssh->server);
+        $backupDir = Profile::get('backup', $p);
+        $path = trim($path);
+
+        if ($path === '' || !str_starts_with($path, '/') || str_contains($path, '..') || preg_match('/[\x00-\x1F\x7F]/', $path)) {
+            throw ApiError::validation('path', 'Geçersiz yedek yolu.');
+        }
+
+        $sftp = $ssh->c;
+        $real = null;
+        if ($sftp instanceof \phpseclib3\Net\SFTP) {
+            $r = $sftp->realpath($path);
+            if ($r !== false) {
+                $real = $r;
+            }
+        }
+        if ($real === null) {
+            $cmdRes = $ssh->run('realpath ' . Ssh::q($path) . ' 2>/dev/null', 5);
+            $out = trim($cmdRes['out']);
+            if ($cmdRes['code'] === 0 && str_starts_with($out, '/')) {
+                $real = $out;
+            } else {
+                $real = $path;
+            }
+        }
+
+        $bReal = null;
+        if ($sftp instanceof \phpseclib3\Net\SFTP) {
+            $bReal = $sftp->realpath($backupDir) ?: $backupDir;
+        } else {
+            $bReal = $backupDir;
+        }
+
+        $b1 = rtrim($bReal, '/');
+        $b2 = rtrim($backupDir, '/');
+
+        $isUnderBackup = ($real === $b1 || str_starts_with($real, $b1 . '/') || $real === $b2 || str_starts_with($real, $b2 . '/'));
+        $isUnderVarBackups = str_starts_with($real, '/var/backups/m2panel-');
+
+        if (!$isUnderBackup && !$isUnderVarBackups) {
+            throw new ApiError('Yedek dosyası yalnızca Profile backup klasörü veya /var/backups/m2panel-* altında olmalıdır.', 403, 'backup_path_invalid');
+        }
+
+        return $real;
+    }
+
+    /** Restores an existing backup file (tar.gz archive or sql). */
+    public static function backupRestore(Ssh $ssh, string $path, array $actor): array
+    {
+        $p = Servers::profile($ssh->server);
+        $root = Profile::get('root', $p);
+        $real = self::verifyBackupPath($ssh, $path);
+
+        if (str_ends_with($real, '.sql') || str_ends_with($real, '.sql.gz')) {
+            $mysql = Mysql::prepare($ssh, $actor);
+            $cnfFile = Ssh::q($mysql['file']);
+            $catCmd = str_ends_with($real, '.gz') ? 'zcat ' . Ssh::q($real) : 'cat ' . Ssh::q($real);
+            $cmd = $catCmd . ' | mysql --defaults-extra-file=' . $cnfFile . ' 2>&1';
+            $res = $ssh->run($cmd, 300);
+        } else {
+            // tar.gz backup
+            $cmd = 'tar -xzf ' . Ssh::q($real) . ' -C ' . Ssh::q(dirname($root)) . ' 2>&1';
+            $res = $ssh->run($cmd, 300);
+        }
+
+        Audit::log('backup.restore', $actor, $real, ['code' => $res['code']]);
+        return [
+            'success' => $res['code'] === 0,
+            'output' => trim($res['out']),
+            'path' => $real,
+        ];
+    }
+
+    /** Detailed per-core memory and performance inspection. */
+    public static function performanceStats(Ssh $ssh): array
+    {
+        $st = Status::collect($ssh);
+        $services = $st['services'];
+        $metrics = $st['metrics'];
+
+        $coresPerf = [];
+        $totalCoreMem = 0;
+        foreach ($services as $s) {
+            $mem = (float) ($s['mem_mb'] ?? 0);
+            $totalCoreMem += $mem;
+            $coresPerf[] = [
+                'name' => $s['name'],
+                'path' => $s['path'],
+                'status' => $s['status'],
+                'pid' => $s['pid'],
+                'cpu' => $s['cpu'],
+                'mem_mb' => $mem,
+                'uptime' => $s['uptime'],
+                'port' => $s['port'],
+                'leak_suspect' => $mem > 1200,
+            ];
+        }
+
+        return [
+            'system' => $metrics['system'] ?? 'FreeBSD',
+            'cpu_pct' => $metrics['cpu_pct'],
+            'ncpu' => $metrics['ncpu'],
+            'load' => $metrics['load'],
+            'mem_total' => $metrics['mem_total'],
+            'mem_used' => $metrics['mem_used'],
+            'disk' => $metrics['disk'],
+            'uptime_sec' => $metrics['uptime_sec'],
+            'connections' => $metrics['connections'],
+            'cores' => $coresPerf,
+            'total_core_mem_mb' => round($totalCoreMem, 1),
+            'checked_at' => time(),
+        ];
+    }
+
+    /* =====================================================================
+       Helpers
+       ===================================================================== */
+
+    private static function guessBinaryForCore(string $dir, array $p): ?string
+    {
+        $base = basename($dir);
+        $shareBin = Profile::get('share', $p) . '/bin';
+
+        // Check for direct symlink or binary in the core directory
+        $checks = [
+            $dir . '/' . ($base === 'db' ? 'db' : 'game'),
+            $dir . '/' . ($base === 'db' ? 'srv1-db' : 'srv1-' . $base),
+            $shareBin . '/' . ($base === 'db' ? 'db' : 'game'),
+            Profile::get('root', $p) . '/main/srv1/share/bin/' . ($base === 'db' ? 'db' : 'game'),
+        ];
+
+        foreach ($checks as $bin) {
+            if (is_file($bin) || is_link($bin)) {
+                return $bin;
+            }
+        }
+
+        return $shareBin . '/game';
+    }
+
+    private static function formatBytes(int $bytes): string
+    {
+        if ($bytes >= 1073741824) {
+            return round($bytes / 1073741824, 2) . ' GB';
+        }
+        if ($bytes >= 1048576) {
+            return round($bytes / 1048576, 1) . ' MB';
+        }
+        if ($bytes >= 1024) {
+            return round($bytes / 1024, 0) . ' KB';
+        }
+        return $bytes . ' B';
+    }
+}

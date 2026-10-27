@@ -1,0 +1,15 @@
+{
+  "name": "kontrol-merkezi",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Kontrol Merkezi",
+  "scripts": {
+    "build": "node -e \"const fs=require('fs'); fs.readdirSync('assets/js').filter(f=>f.endsWith('.js')).forEach(f=>require('child_process').execSync('node --check assets/js/' + f, {stdio:'inherit'})); console.log('Build / Syntax check successful.');\"",
+    "test": "node -e \"const fs=require('fs'); fs.readdirSync('assets/js').filter(f=>f.endsWith('.js')).forEach(f=>require('child_process').execSync('node --check assets/js/' + f, {stdio:'inherit'})); console.log('All JS tests passed.');\" && docker exec panel_web php -l app/src/Control.php && docker exec panel_web php -l app/src/Api.php"
+  },
+  "dependencies": {
+    "@xterm/addon-fit": "^0.10.0",
+    "@xterm/xterm": "^5.5.0",
+    "qrcode-generator": "^2.0.4"
+  }
+}

@@ -1,0 +1,4 @@
+# Kontrol Merkezi
+# Bu bir yönetim panelidir; arama motorlarında yer almaz.
+User-agent: *
+Disallow: /

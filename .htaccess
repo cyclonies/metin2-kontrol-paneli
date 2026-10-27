@@ -1,0 +1,65 @@
+# Kontrol Merkezi
+# Apache kuralları
+Options -Indexes
+DirectoryIndex index.php
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # --- Gizli klasörler ve dosyalar asla sunulmaz ---------------------------------------------
+    RewriteRule ^(app|storage|vendor|bridge|node_modules)(/|$) - [F,L]
+    RewriteRule (^|/)\.(?!well-known/) - [F,L]
+
+    # --- Arama motorları: panel hiçbir zaman taranmaz / dizine eklenmez ------------------------
+    RewriteCond %{HTTP_USER_AGENT} (googlebot|google-inspectiontool|googleother|adsbot|mediapartners|apis-google|feedfetcher|bingbot|bingpreview|msnbot|adidxbot|slurp|duckduckbot|baiduspider|yandex|sogou|exabot|seznambot|naver|yeti|petalbot|applebot|facebookexternalhit|facebot|twitterbot|linkedinbot|ia_archiver|archive\.org_bot|semrushbot|ahrefsbot|mj12bot|dotbot|rogerbot|blexbot|bytespider|gptbot|chatgpt-user|oai-searchbot|claudebot|ccbot|perplexitybot|amazonbot|crawler|spider) [NC]
+    RewriteRule ^ - [F,L]
+
+    # --- Kısa adresler (.php görünmez) -------------------------------------------------------------
+    # Panel, adreslerin bu kurallarla çalıştığını M2_PRETTY işaretinden anlar.
+    RewriteRule ^ - [E=M2_PRETTY:1]
+    # Panelin bulunduğu klasör (alt klasöre kurulsa da doğru çalışır)
+    RewriteCond %{REQUEST_URI}::$1 ^(.*?/)(.*)::\2$
+    RewriteRule ^(.*)$ - [E=M2_BASE:%1]
+
+    # Eski adresler → yeni adresler (yalnızca tarayıcıdan doğrudan gelen GET istekleri)
+    RewriteCond %{REQUEST_METHOD} GET
+    RewriteCond %{THE_REQUEST} \s[^?\s]*/index\.php[?\s] [NC]
+    RewriteRule ^index\.php$ %{ENV:M2_BASE}anasayfa [R=301,L]
+    RewriteCond %{REQUEST_METHOD} GET
+    RewriteCond %{THE_REQUEST} \s[^?\s]*/panel\.php[?\s] [NC]
+    RewriteRule ^panel\.php$ %{ENV:M2_BASE}panel [R=301,L]
+    RewriteCond %{REQUEST_METHOD} GET
+    RewriteCond %{THE_REQUEST} \s[^?\s]*/install\.php[?\s] [NC]
+    RewriteRule ^install\.php$ %{ENV:M2_BASE}kurulum [R=301,L]
+    RewriteCond %{REQUEST_METHOD} GET
+    RewriteCond %{THE_REQUEST} \s[^?\s]*/auth/google\.php[?\s] [NC]
+    RewriteRule ^auth/google\.php$ %{ENV:M2_BASE}google-giris [R=301,L]
+
+    # Favicon
+    RewriteRule ^favicon\.ico$ assets/img/favicon.ico [L]
+
+    # Yeni adresler → panel dosyaları (adres çubuğunda değişmez)
+    RewriteRule ^anasayfa/?$ index.php [L,QSA]
+    RewriteRule ^panel/?$ panel.php [L,QSA]
+    RewriteRule ^kurulum/?$ install.php [L,QSA]
+    RewriteRule ^google-giris/?$ auth/google.php [L,QSA]
+    RewriteRule ^api/?$ api/index.php [L,QSA]
+</IfModule>
+
+# The live terminal streams output; compression would buffer it.
+<IfModule mod_setenvif.c>
+    SetEnvIf Query_String "(^|&)r=terminal/stream" no-gzip=1
+</IfModule>
+
+<FilesMatch "(^composer\.(json|lock)$|\.(md|log|sqlite|bak|key|lock|ini|sh|bat)$)">
+    Require all denied
+</FilesMatch>
+
+<IfModule mod_headers.c>
+    # Arama motorları: hiçbir yanıt (sayfa, resim, betik, API) dizine eklenemez
+    Header always set X-Robots-Tag "noindex, nofollow, noarchive, nosnippet, noimageindex, notranslate"
+    Header always set X-Content-Type-Options "nosniff"
+    <FilesMatch "\.(css|js|woff2?|svg|png|webp|ico)$">
+        Header set Cache-Control "public, max-age=604800"
+    </FilesMatch>
+</IfModule>

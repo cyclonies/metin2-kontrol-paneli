@@ -1,0 +1,47 @@
+# Environment & Local Configuration
+.env
+.env.local
+.env.*.local
+app/config.local.php
+
+# Security & Master Keys
+storage/*.key
+storage/app.key
+
+# Storage Runtime Files (Preserve directory structure)
+storage/sessions/*
+storage/tmp/*
+storage/logs/*
+storage/cache/*
+storage/avatars/*
+!storage/sessions/.gitkeep
+!storage/tmp/.gitkeep
+!storage/logs/.gitkeep
+!storage/cache/.gitkeep
+!storage/avatars/.gitkeep
+!storage/.htaccess
+!storage/index.html
+!storage/installed.lock
+
+# Dependencies
+vendor/
+node_modules/
+
+# Logs & Temporary files
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# OS Generated
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+.DS_Store
+
+# IDE & Editor Settings
+.vscode/
+.idea/
+*.sublime-project
+*.sublime-workspace

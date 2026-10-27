@@ -1,0 +1,34 @@
+services:
+  web:
+    build: .
+    container_name: panel_web
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${PANEL_PORT:-8080}:80"
+    volumes:
+      - ./:/var/www/html
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    image: mariadb:10.11
+    container_name: panel_db
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3306:3306"
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD ortam degiskeni zorunludur}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-m2control}
+      MYSQL_USER: ${MYSQL_USER:-m2control}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?MYSQL_PASSWORD ortam degiskeni zorunludur}
+    volumes:
+      - db_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  db_data:

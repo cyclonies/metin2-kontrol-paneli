@@ -1,0 +1,55 @@
+<?php
+declare(strict_types=1);
+
+require_once dirname(__DIR__) . '/vendor/autoload.php';
+
+// Provide lightweight fallback when running without vendor-installed PHPUnit
+if (!class_exists(\PHPUnit\Framework\TestCase::class)) {
+    // Dynamic class alias or definition
+    eval('
+        namespace PHPUnit\Framework;
+        class AssertionFailedError extends \RuntimeException {}
+        abstract class TestCase {
+            private ?string $expectedException = null;
+            public function expectException(string $exception): void {
+                $this->expectedException = $exception;
+            }
+            public function getExpectedException(): ?string {
+                return $this->expectedException;
+            }
+            public static function assertTrue(mixed $condition, string $message = ""): void {
+                if ($condition !== true) throw new AssertionFailedError($message ?: "Expected true");
+            }
+            public static function assertFalse(mixed $condition, string $message = ""): void {
+                if ($condition !== false) throw new AssertionFailedError($message ?: "Expected false");
+            }
+            public static function assertEquals(mixed $expected, mixed $actual, string $message = ""): void {
+                if ($expected != $actual) throw new AssertionFailedError($message ?: "Failed equality assertion");
+            }
+            public static function assertSame(mixed $expected, mixed $actual, string $message = ""): void {
+                if ($expected !== $actual) throw new AssertionFailedError($message ?: "Failed identity assertion");
+            }
+            public static function assertNotSame(mixed $expected, mixed $actual, string $message = ""): void {
+                if ($expected === $actual) throw new AssertionFailedError($message ?: "Failed non-identity assertion");
+            }
+            public static function assertNotEmpty(mixed $actual, string $message = ""): void {
+                if (empty($actual)) throw new AssertionFailedError($message ?: "Value is empty");
+            }
+            public static function assertCount(int $expectedCount, \Countable|array $haystack, string $message = ""): void {
+                if (count($haystack) !== $expectedCount) throw new AssertionFailedError($message ?: "Failed count assertion");
+            }
+            public static function assertStringContainsString(string $needle, string $haystack, string $message = ""): void {
+                if (!str_contains($haystack, $needle)) throw new AssertionFailedError($message ?: "String does not contain needle");
+            }
+            public static function assertMatchesRegularExpression(string $pattern, string $string, string $message = ""): void {
+                if (!preg_match($pattern, $string)) throw new AssertionFailedError($message ?: "Pattern does not match");
+            }
+            public static function assertNotNull(mixed $actual, string $message = ""): void {
+                if ($actual === null) throw new AssertionFailedError($message ?: "Value is null");
+            }
+            public static function assertNull(mixed $actual, string $message = ""): void {
+                if ($actual !== null) throw new AssertionFailedError($message ?: "Value is not null");
+            }
+        }
+    ');
+}
