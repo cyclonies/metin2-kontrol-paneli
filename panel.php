@@ -1176,6 +1176,7 @@ $e = [Page::class, 'e'];
                 <div class="field col-6" data-cauth="key" id="c-key-custom" hidden>
                   <label class="label" for="c-key">Özel anahtar içeriği (OpenSSH / RSA / Ed25519)</label>
                   <textarea class="input mono" id="c-key" name="key" rows="4" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----" spellcheck="false"></textarea>
+                  <span class="hint" id="c-key-hint"></span>
                   <p class="field__error" hidden></p>
                   <div class="field" style="margin-top:10px;">
                     <label class="label" for="c-passphrase">Anahtar parolası (passphrase, varsa)</label>

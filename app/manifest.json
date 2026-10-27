@@ -1,6 +1,6 @@
 {
     "version": "1.0.0",
-    "generated_at": 1793095583,
+    "generated_at": 1793096668,
     "files": {
         "api/index.php": "941a5092e0c06431b4e27309f7a3743dec18e5f9d7b25e02b1b68552ee950236",
         "app/bootstrap.php": "2bb9a971c6d39ba3bacc4dc78fbcc3fbcaf00847adf616fca1dc151aa7432639",
@@ -52,6 +52,6 @@
         "auth/google.php": "a7de52ccd0abfdc80239981766caab33ee67213175a32f49708764ec47a99165",
         "index.php": "f0aea8a23b5cf47989823a4d65c73de5a35111c637467cbdf5a541830212ec2c",
         "install.php": "9526b160400d22ed9740cfd186e84700476382f59457338a5d280daf09a57af1",
-        "panel.php": "4e905bf00496477a0cb507e55173d00dbf5c18acd783caa6ae80636b3c08e78c"
+        "panel.php": "e3270ddcdf265c417c2b93e6c30ec30d1c435fa0067719c0c294c282b88de5d6"
     }
 }

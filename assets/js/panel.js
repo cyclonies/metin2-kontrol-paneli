@@ -5290,29 +5290,38 @@ document.addEventListener('DOMContentLoaded', async () => {
       $$('#set-conn [data-cauth]').forEach(f => { f.hidden = f.dataset.cauth !== t; });
     },
     fillConnection() {
-      const c = SERVER.connection;
-      $('#c-name').value = SERVER.name;
-      $('#c-host').value = c.host || '';
-      $('#c-port').value = c.port || 22;
-      $('#c-user').value = c.username || '';
+      const c = SERVER.connection || {};
+      if ($('#c-name')) $('#c-name').value = SERVER.name || '';
+      if ($('#c-host')) $('#c-host').value = c.host || '';
+      if ($('#c-port')) $('#c-port').value = c.port || 22;
+      if ($('#c-user')) $('#c-user').value = c.username || '';
       this.setAuth(c.auth_type || 'key');
-      $('#c-key').value = '';
+      if ($('#c-key')) $('#c-key').value = '';
       const passEl = $('#c-password') || $('#c-pass');
-      if (passEl) passEl.value = '';
+      if (passEl) {
+        passEl.value = '';
+        passEl.placeholder = c.has_secret && c.auth_type === 'password' ? '•••••••• (kayıtlı)' : '';
+      }
       const passPhraseEl = $('#c-passphrase') || $('#c-pass-phrase');
       if (passPhraseEl) passPhraseEl.value = '';
       const saved = c.has_secret ? 'Kayıtlı. Değiştirmek istemiyorsanız boş bırakın.' : '';
-      $('#c-key').placeholder = c.has_secret && c.auth_type === 'key' ? '•••••••• (kayıtlı)' : '-----BEGIN OPENSSH PRIVATE KEY----- … (PuTTY .ppk da olur)';
-      if (passEl) passEl.placeholder = c.has_secret && c.auth_type === 'password' ? '•••••••• (kayıtlı)' : '';
-      $('#c-key-hint').textContent = c.auth_type === 'key' ? saved : '';
-      $('#c-pass-hint').textContent = c.auth_type === 'password' ? saved : '';
+      if ($('#c-key')) $('#c-key').placeholder = c.has_secret && c.auth_type === 'key' ? '•••••••• (kayıtlı)' : '-----BEGIN OPENSSH PRIVATE KEY----- … (PuTTY .ppk da olur)';
+      const keyHintEl = $('#c-key-hint');
+      if (keyHintEl) keyHintEl.textContent = c.auth_type === 'key' ? saved : '';
+      const passHintEl = $('#c-pass-hint');
+      if (passHintEl) passHintEl.textContent = c.auth_type === 'password' ? saved : '';
       const badge = $('#conn-badge');
-      badge.className = 'badge ' + (SERVER.configured ? 'badge--success' : 'badge--warning');
-      badge.textContent = SERVER.configured ? 'Ayarlandı' : 'Ayarlanmadı';
+      if (badge) {
+        badge.className = 'badge ' + (SERVER.configured ? 'badge--success' : 'badge--warning');
+        badge.textContent = SERVER.configured ? 'Ayarlandı' : 'Ayarlanmadı';
+      }
       const fp = $('#c-fp');
-      fp.hidden = !c.host_key;
-      fp.innerHTML = c.host_key ? `${icon('shield')}<div><strong>Güvenilen sunucu kimliği</strong><code>${esc(c.host_key)}</code><small>Bu değer değişirse panel bağlanmayı reddeder (ortadaki adam saldırısına karşı).</small></div>` : '';
-      $('#conn-result').hidden = true;
+      if (fp) {
+        fp.hidden = !c.host_key;
+        fp.innerHTML = c.host_key ? `${icon('shield')}<div><strong>Güvenilen sunucu kimliği</strong><code>${esc(c.host_key)}</code><small>Bu değer değişirse panel bağlanmayı reddeder (ortadaki adam saldırısına karşı).</small></div>` : '';
+      }
+      const connRes = $('#conn-result');
+      if (connRes) connRes.hidden = true;
     },
     connPayload() {
       const passEl = $('#c-password') || $('#c-pass');
@@ -5392,66 +5401,80 @@ document.addEventListener('DOMContentLoaded', async () => {
       $$('#p-template [data-tpl]').forEach(b => b.classList.toggle('is-active', b.dataset.tpl === tpl));
       $$('#p-check [data-check]').forEach(b => b.classList.toggle('is-active', b.dataset.check === d.check));
       $$('#p-root-chips [data-root]').forEach(b => b.classList.toggle('is-active', b.dataset.root === d.root));
-      $('#p-check-hint').textContent = P.checkHint[d.check] || '';
+      const chkHint = $('#p-check-hint');
+      if (chkHint) chkHint.textContent = P.checkHint[d.check] || '';
       $$('#set-paths [data-pk]').forEach(i => i.classList.toggle('is-changed', String(SERVER?.profile?.[i.dataset.pk] ?? '').trim() !== i.value.trim()));
     },
 
     /* ---- security / google / bridge ---- */
     fillSecurity() {
-      const s = this.data.security;
+      const s = this.data?.security || {};
       const f = $('#set-sec-form') || $('#set-sec');
       if (!f || !f.elements) return;
-      if (f.elements.require_2fa) f.elements.require_2fa.checked = s.require_2fa;
-      if (f.elements.confirm_critical) f.elements.confirm_critical.checked = s.confirm_critical;
+      if (f.elements.require_2fa) f.elements.require_2fa.checked = !!s.require_2fa;
+      if (f.elements.confirm_critical) f.elements.confirm_critical.checked = !!s.confirm_critical;
       const sel = f.elements.session_timeout_min;
-      if (sel) {
+      if (sel && s.session_timeout_min) {
         if (![...sel.options].some(o => +o.value === s.session_timeout_min)) sel.insertAdjacentHTML('beforeend', `<option value="${s.session_timeout_min}">${s.session_timeout_min} dakika</option>`);
         sel.value = String(s.session_timeout_min);
       }
-      if (f.elements.ip_allowlist) f.elements.ip_allowlist.value = s.ip_allowlist;
+      if (f.elements.ip_allowlist) f.elements.ip_allowlist.value = s.ip_allowlist || '';
       const ipEl = $('#sec-ip');
-      if (ipEl) ipEl.textContent = s.your_ip;
+      if (ipEl) ipEl.textContent = s.your_ip || '';
     },
     fillGoogle() {
-      const g = this.data.google;
+      const g = this.data?.google || {};
       const f = $('#set-google');
-      if (!f) return;
-      f.elements.enabled.checked = g.enabled;
-      f.elements.client_id.value = g.client_id;
-      f.elements.client_secret.value = '';
-      f.elements.client_secret.placeholder = g.has_secret ? '•••••••• (kayıtlı)' : '';
-      $('#g-secret-hint').textContent = g.has_secret ? 'Kayıtlı. Değiştirmek istemiyorsanız boş bırakın.' : '';
-      $('#g-redirect').textContent = g.redirect_uri;
+      if (!f || !f.elements) return;
+      if (f.elements.enabled) f.elements.enabled.checked = !!g.enabled;
+      if (f.elements.client_id) f.elements.client_id.value = g.client_id || '';
+      if (f.elements.client_secret) {
+        f.elements.client_secret.value = '';
+        f.elements.client_secret.placeholder = g.has_secret ? '•••••••• (kayıtlı)' : '';
+      }
+      const gHint = $('#g-secret-hint');
+      if (gHint) gHint.textContent = g.has_secret ? 'Kayıtlı. Değiştirmek istemiyorsanız boş bırakın.' : '';
+      const gRedir = $('#g-redirect');
+      if (gRedir) gRedir.textContent = g.redirect_uri || '';
     },
     fillAi() {
-      const a = this.data.ai;
+      const a = this.data?.ai || {};
       const f = $('#set-ai');
-      if (!f) return;
-      f.elements.enabled.checked = a.enabled;
-      f.elements.api_key.value = '';
+      if (!f || !f.elements) return;
+      if (f.elements.enabled) f.elements.enabled.checked = !!a.enabled;
+      if (f.elements.api_key) f.elements.api_key.value = '';
       const updateKeyHelp = () => {
-        const m = f.elements.model.value || a.model || '';
+        const m = f.elements.model?.value || a.model || '';
         const isGemini = m.startsWith('gemini-');
         const isOpenAi = m.startsWith('gpt-') || m.startsWith('o1');
         const ph = isGemini ? 'AIzaSy…' : (isOpenAi ? 'sk-proj-… / sk-…' : 'sk-ant-…');
         const provName = isGemini ? 'Google AI Studio' : (isOpenAi ? 'OpenAI' : 'Anthropic Console');
         const provUrl = isGemini ? 'https://aistudio.google.com/app/apikey' : (isOpenAi ? 'https://platform.openai.com/api-keys' : 'https://console.anthropic.com/settings/keys');
-        f.elements.api_key.placeholder = a.has_key ? '•••••••• (kayıtlı)' : ph;
-        $('#ai-key-hint').textContent = a.has_key ? 'Kayıtlı. Değiştirmek istemiyorsanız boş bırakın.' : `${provName} üzerinden aldığınız API anahtarı.`;
+        if (f.elements.api_key) f.elements.api_key.placeholder = a.has_key ? '•••••••• (kayıtlı)' : ph;
+        const aiHint = $('#ai-key-hint');
+        if (aiHint) aiHint.textContent = a.has_key ? 'Kayıtlı. Değiştirmek istemiyorsanız boş bırakın.' : `${provName} üzerinden aldığınız API anahtarı.`;
         const provSel = $('#ai-provider-select');
         if (provSel) provSel.value = isGemini ? 'gemini' : (isOpenAi ? 'openai' : 'claude');
       };
-      $('#ai-model').innerHTML = Object.entries(a.models).map(([v, l]) => `<option value="${esc(v)}"${v === a.model ? ' selected' : ''}>${esc(l)}</option>`).join('');
-      f.elements.model.onchange = updateKeyHelp;
+      if ($('#ai-model') && a.models) {
+        $('#ai-model').innerHTML = Object.entries(a.models).map(([v, l]) => `<option value="${esc(v)}"${v === a.model ? ' selected' : ''}>${esc(l)}</option>`).join('');
+      }
+      if (f.elements.model) f.elements.model.onchange = updateKeyHelp;
       updateKeyHelp();
-      $('#ai-remove').hidden = !a.has_key;
-      $('#ai-result').hidden = true;
-      Build.aiReady = a.enabled && a.has_key;
+      const aiRemove = $('#ai-remove');
+      if (aiRemove) aiRemove.hidden = !a.has_key;
+      const aiRes = $('#ai-result');
+      if (aiRes) aiRes.hidden = true;
+      Build.aiReady = !!(a.enabled && a.has_key);
     },
     fillTerm(tmux) {
       const badge = $('#term-badge');
-      badge.className = 'badge ' + (tmux ? 'badge--success' : 'badge--warning');
-      badge.textContent = tmux ? 'tmux kurulu · kalıcı oturum açık' : 'tmux yok · kalıcı oturum kapalı';
+      if (badge) {
+        badge.className = 'badge ' + (tmux ? 'badge--success' : 'badge--warning');
+        badge.textContent = tmux ? 'tmux kurulu · kalıcı oturum açık' : 'tmux yok · kalıcı oturum kapalı';
+      }
+      const sw = $('#term-tmux-switch');
+      if (sw) sw.checked = !!tmux;
     },
 
     /* ---- github updates & distribution ---- */
@@ -5473,25 +5496,28 @@ document.addEventListener('DOMContentLoaded', async () => {
       const c = d.check || {};
       const curVer = s.current_version || '1.0.0';
       const form = $('#upd-settings-form');
-      if (!form) return;
+      if (!form || !form.elements) return;
 
       const vStr = 'v' + curVer;
       if ($('#upd-cur-ver')) $('#upd-cur-ver').textContent = vStr;
       if ($('#upd-dist-ver')) $('#upd-dist-ver').textContent = vStr;
 
-      form.elements.owner.value = s.owner || '';
-      form.elements.repo.value = s.repo || '';
+      if (form.elements.owner) form.elements.owner.value = s.owner || '';
+      if (form.elements.repo) form.elements.repo.value = s.repo || '';
       const chan = s.channel || 'stable';
-      form.elements.channel.value = chan;
+      if (form.elements.channel) form.elements.channel.value = chan;
       $$('#upd-channel-pills button').forEach(b => b.classList.toggle('is-active', b.dataset.chan === chan));
       const chanLabel = chan === 'stable' ? 'Kararlı' : 'Beta';
       if ($('#upd-channel-tag')) $('#upd-channel-tag').textContent = chanLabel;
       if ($('#upd-dist-badge')) $('#upd-dist-badge').textContent = chanLabel;
 
-      form.elements.token.value = '';
-      form.elements.token.placeholder = s.has_token ? '•••••••• (kayıtlı token)' : 'ghp_****************';
-      $('#upd-token-hint').textContent = s.has_token ? 'Kayıtlı token mevcut. Değiştirmek için “Token’ı Değiştir” butonunu kullanın.' : 'Özel (private) depolar veya API istek limitini artırmak için PAT girin.';
-      form.elements.auto_check.checked = !!s.auto_check;
+      if (form.elements.token) {
+        form.elements.token.value = '';
+        form.elements.token.placeholder = s.has_token ? '•••••••• (kayıtlı token)' : 'ghp_****************';
+      }
+      const tokHint = $('#upd-token-hint');
+      if (tokHint) tokHint.textContent = s.has_token ? 'Kayıtlı token mevcut. Değiştirmek için “Token’ı Değiştir” butonunu kullanın.' : 'Özel (private) depolar veya API istek limitini artırmak için PAT girin.';
+      if (form.elements.auto_check) form.elements.auto_check.checked = !!s.auto_check;
 
       this.renderCheckResult(c);
       this.renderBackups(d.backups || []);
