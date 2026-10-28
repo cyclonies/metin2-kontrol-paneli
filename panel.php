@@ -71,7 +71,7 @@ $e = [Page::class, 'e'];
       <a class="nav__link" href="#quests" data-view-link="quests" data-perm="files.write" data-tip="Quest Derleyici"><i data-i="zap"></i><span>Quest Derleyici</span></a>
       <a class="nav__link" href="#performance" data-view-link="performance" data-perm="dashboard" data-tip="Performans & RAM"><i data-i="activity"></i><span>Performans & RAM</span></a>
       <a class="nav__link" href="#diff" data-view-link="diff" data-perm="files.read" data-tip="Dosya Karşılaştırıcı"><i data-i="columns"></i><span>Dosya Diff</span></a>
-      <a class="nav__link" href="#protection" data-view-link="protection" data-perm="protection.view" data-tip="Koruma &amp; İzleme"><i data-i="shield-check"></i><span>Koruma</span><em class="nav__count nav__count--warn" id="protection-nav-count" hidden>!</em></a>
+      <a class="nav__link" href="#protection" data-view-link="protection" data-perm="protection.view" data-tip="Koruma &amp; İzleme"><i data-i="shield"></i><span>Koruma</span><em class="nav__count nav__count--warn" id="protection-nav-count" hidden>!</em></a>
       <div class="nav__label" data-perm="settings.manage">Güvenlik</div>
       <div class="nav__accordion" id="sec-nav-accordion" data-perm="settings.manage">
         <a class="nav__link nav__link--parent" href="#security" data-view-link="security" data-tip="Güvenlik Merkezi" id="sec-nav-toggle">

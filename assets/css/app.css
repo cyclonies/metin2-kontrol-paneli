@@ -90,7 +90,10 @@
 /* ---------- Base ---------- */
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }
-html { -webkit-text-size-adjust: 100%; }
+html {
+  -webkit-text-size-adjust: 100%;
+  zoom: 0.9;
+}
 body {
   margin: 0;
   font: 400 14px/1.5 var(--font);

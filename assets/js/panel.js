@@ -539,6 +539,21 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   let showIp = store.get('m2-show-ip', false);
 
+  function maskIpText(val) {
+    if (!val || showIp) return val;
+    return String(val).replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, m => m.split('.').map(p => '•'.repeat(Math.max(2, p.length))).join('.'));
+  }
+
+  function handleIpToggle() {
+    showIp = !showIp;
+    store.set('m2-show-ip', showIp);
+    renderServerChrome();
+    Activity?.render?.();
+    const auditTab = $('#tab-users-audit');
+    if (auditTab && !auditTab.hidden) Users.loadAudit();
+    if ($('#sec-audit-tbody')) Settings.loadIntegratedAudit();
+  }
+
   function renderMetaHost() {
     const hostEl = $('#meta-host');
     const toggleBtn = $('#meta-ip-toggle');
@@ -564,16 +579,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
-  $('#meta-ip-toggle')?.addEventListener('click', () => {
-    showIp = !showIp;
-    store.set('m2-show-ip', showIp);
-    renderServerChrome();
-  });
-  $('#srv-ip-toggle')?.addEventListener('click', () => {
-    showIp = !showIp;
-    store.set('m2-show-ip', showIp);
-    renderServerChrome();
-  });
+  $('#meta-ip-toggle')?.addEventListener('click', handleIpToggle);
+  $('#srv-ip-toggle')?.addEventListener('click', handleIpToggle);
 
   let liveUptimeSec = null;
   let liveUptimeAnchor = 0;
@@ -1145,21 +1152,27 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   function activityHTML(e) {
     const who = { display_name: e.display_name || e.username || 'Sistem', avatar_url: e.avatar_url, initials: (e.display_name || e.username || '?').slice(0, 2).toUpperCase() };
+    const maskedTarget = e.target ? maskIpText(e.target) : '';
+    const maskedIp = e.ip ? maskIpText(e.ip) : '';
     return `<li>
       ${avatarHTML(who, 'avatar--sm')}
-      <div><p><strong>${esc(who.display_name)}</strong> ${esc(ACTION_TEXT[e.action] || e.action)}${e.target ? ` <code class="act-target">${esc(e.target)}</code>` : ''}</p>
-      <time title="${new Date(e.created_at * 1000).toLocaleString('tr-TR')}">${timeAgo(e.created_at)}${e.ip ? ' · ' + esc(e.ip) : ''}</time></div>
+      <div><p><strong>${esc(who.display_name)}</strong> ${esc(ACTION_TEXT[e.action] || e.action)}${maskedTarget ? ` <code class="act-target">${esc(maskedTarget)}</code>` : ''}</p>
+      <time title="${new Date(e.created_at * 1000).toLocaleString('tr-TR')}">${timeAgo(e.created_at)}${maskedIp ? ' · ' + esc(maskedIp) : ''}</time></div>
     </li>`;
   }
 
   const Activity = {
     entries: [],
+    render() {
+      const el = $('#activity');
+      if (el) el.innerHTML = this.entries.length ? this.entries.map(activityHTML).join('') : '<li class="muted sm">Henüz işlem yok.</li>';
+    },
     async load() {
       if (!can('dashboard')) return;
       try {
         const r = await Api.get('activity', null, { passive: true });
         this.entries = r.entries;
-        $('#activity').innerHTML = r.entries.length ? r.entries.map(activityHTML).join('') : '<li class="muted sm">Henüz işlem yok.</li>';
+        this.render();
         const lastSeen = store.get('m2-activity-seen', 0);
         $('#notif-btn').classList.toggle('has-dot', r.entries.some(e => e.id > lastSeen && e.user_id !== ME.id));
       } catch { /* dashboard keeps working without it */ }
@@ -5574,7 +5587,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           <td><div class="user-cell">${avatarHTML(u)}<div><strong>${esc(u.display_name)}${u.id === ME.id ? ' <span class="muted sm">(siz)</span>' : ''}</strong><small class="mono">${esc(u.username)}${u.email ? ' · ' + esc(u.email) : ''}</small></div></div></td>
           <td><span class="badge badge--${roleTone}">${esc(u.role_label)}</span></td>
           <td class="hide-sm">${sec}</td>
-          <td class="hide-md muted">${u.last_login_at ? `${timeAgo(u.last_login_at)}<br><span class="mono sm">${esc(u.last_login_ip || '')}</span>` : 'Hiç giriş yapmadı'}</td>
+          <td class="hide-md muted">${u.last_login_at ? `${timeAgo(u.last_login_at)}<br><span class="mono sm">${esc(maskIpText(u.last_login_ip) || '')}</span>` : 'Hiç giriş yapmadı'}</td>
           <td class="ta-r"><button class="icon-btn icon-btn--sm" data-umenu="${u.id}" aria-label="${esc(u.display_name)} işlemleri" aria-haspopup="menu">${icon('more')}</button></td>
         </tr>`;
       }).join('');
@@ -5589,8 +5602,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       try {
         const r = await Api.get('audit', { page: this.auditPage, limit: this.auditPerPage });
         const html = (r.entries || []).map(e => `<div class="audit__row">${avatarHTML({ display_name: e.display_name || e.username || 'Sistem', avatar_url: e.avatar_url, initials: (e.display_name || e.username || '?').slice(0, 2).toUpperCase() }, 'avatar--sm')}
-          <div class="audit__main"><p><strong>${esc(e.display_name || e.username || 'Sistem')}</strong> ${esc(ACTION_TEXT[e.action] || e.action)}${e.target ? ` <code class="act-target">${esc(e.target)}</code>` : ''}</p>
-          <small><span class="badge badge--outline">${esc(e.action)}</span> ${e.ip ? '· ' + esc(e.ip) : ''}</small></div>
+          <div class="audit__main"><p><strong>${esc(e.display_name || e.username || 'Sistem')}</strong> ${esc(ACTION_TEXT[e.action] || e.action)}${e.target ? ` <code class="act-target">${esc(maskIpText(e.target))}</code>` : ''}</p>
+          <small><span class="badge badge--outline">${esc(e.action)}</span> ${e.ip ? '· ' + esc(maskIpText(e.ip)) : ''}</small></div>
           <time title="${new Date(e.created_at * 1000).toLocaleString('tr-TR')}">${timeAgo(e.created_at)}</time></div>`).join('');
         list.innerHTML = html || '<div class="audit__loading muted">Kayıt yok.</div>';
         this.renderAuditPagination(r);
@@ -6183,9 +6196,9 @@ document.addEventListener('DOMContentLoaded', async () => {
             <td><strong>${esc(e.display_name || e.username || 'Sistem')}</strong></td>
             <td>
               <span class="badge--success-soft">${esc(ACTION_TEXT[e.action] || e.action)}</span>
-              ${e.target ? `<code class="sm muted">${esc(e.target)}</code>` : ''}
+              ${e.target ? `<code class="sm muted">${esc(maskIpText(e.target))}</code>` : ''}
             </td>
-            <td class="mono sm">${esc(e.ip || '—')}</td>
+            <td class="mono sm">${esc(maskIpText(e.ip) || '—')}</td>
             <td class="muted sm">${timeAgo(e.created_at)}</td>
           </tr>
         `).join('');
