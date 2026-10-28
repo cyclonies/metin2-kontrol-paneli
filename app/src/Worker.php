@@ -159,6 +159,7 @@ final class Worker
         return match ($handler) {
             'watchdog' => self::watchdogTask(),
             'server_metrics' => self::serverMetricsTask(),
+            'scheduled_backup' => self::scheduledBackupTask(),
             default => throw new \InvalidArgumentException("Bilinmeyen görev işleyicisi: {$handler}"),
         };
     }
@@ -217,6 +218,41 @@ final class Worker
             );
             throw $e;
         }
+    }
+
+    /**
+     * Zamanlanmış yedekleme görevini yürütür.
+     */
+    public static function scheduledBackupTask(): array
+    {
+        $enabled = (bool) Settings::get('scheduled_backup_enabled', 0);
+        if (!$enabled) {
+            return ['enabled' => false, 'message' => 'Zamanlanmış yedekleme devre dışı.'];
+        }
+
+        $server = Servers::get();
+        if (empty($server['host'])) {
+            return ['ok' => false, 'message' => 'Sunucu yapılandırılmadı.'];
+        }
+
+        $type = (string) (Settings::get('scheduled_backup_type') ?: 'db');
+        $systemActor = ['id' => null, 'username' => 'system:worker', 'role' => 'admin'];
+        $ssh = Ssh::connect(null, null, $systemActor);
+
+        $res = Operations::backupCreate($ssh, $type, $systemActor);
+        if (!($res['success'] ?? false)) {
+            Events::record(
+                Events::TYPE_BACKUP_FAILED,
+                Events::SEV_CRITICAL,
+                'backup:scheduled',
+                'Zamanlanmış yedekleme başarısız: ' . ($res['output'] ?? 'Bilinmeyen hata'),
+                null,
+                null,
+                ['type' => $type]
+            );
+        }
+
+        return $res;
     }
 
     /**

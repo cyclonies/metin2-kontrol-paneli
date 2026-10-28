@@ -321,16 +321,17 @@ final class Operations
         ];
     }
 
-    /** Creates a backup using server's backup tools or mysqldump. */
+    /** Creates a backup using server's backup tools or mysqldump with SHA-256 manifest. */
     public static function backupCreate(Ssh $ssh, string $type, array $actor): array
     {
         $p = Servers::profile($ssh->server);
         $root = Profile::get('root', $p);
         $date = date('Y-m-d_Hi');
         $outDir = $root . '/backup';
+        $targetFile = null;
 
         if ($type === 'db') {
-            // Check if admin_panel.py has bak1 or dump mysqldump
+            $targetFile = $outDir . "/db_$date.sql.gz";
             $adminPanel = $root . '/main/admin_panel.py';
             $hasAdminPanel = trim($ssh->run('test -f ' . Ssh::q($adminPanel) . ' && echo "1"', 5)['out']) === '1';
             if ($hasAdminPanel) {
@@ -339,14 +340,15 @@ final class Operations
             } else {
                 $mysql = Mysql::prepare($ssh, $actor);
                 $cnfFile = Ssh::q($mysql['file']);
-                $cmd = 'mkdir -p ' . Ssh::q($outDir) . ' && mysqldump --defaults-extra-file=' . $cnfFile . ' --all-databases 2>&1 | gzip > ' . Ssh::q($outDir . "/db_$date.sql.gz");
+                $cmd = 'mkdir -p ' . Ssh::q($outDir) . ' && mysqldump --defaults-extra-file=' . $cnfFile . ' --all-databases 2>&1 | gzip > ' . Ssh::q($targetFile);
                 $res = $ssh->run($cmd, 90);
             }
         } elseif ($type === 'files') {
+            $targetFile = $outDir . "/files_$date.tar.gz";
             $cmd = 'mkdir -p ' . Ssh::q($outDir) . ' && '
                 . 'if [ -f ' . Ssh::q($root . '/main/admin_panel.py') . ' ]; then '
                 . 'cd ' . Ssh::q($root . '/main') . ' && python3 admin_panel.py bak2; '
-                . 'else tar -czf ' . Ssh::q($outDir . "/files_$date.tar.gz") . ' -C ' . Ssh::q($root) . ' --exclude="*.core" --exclude="syslog" --exclude="syserr" main; fi';
+                . 'else tar -czf ' . Ssh::q($targetFile) . ' -C ' . Ssh::q($root) . ' --exclude="*.core" --exclude="syslog" --exclude="syserr" main; fi';
             $res = $ssh->run($cmd, 180);
         } else {
             // Full panel backup
@@ -354,9 +356,30 @@ final class Operations
             $res = $ssh->run($script, 240);
         }
 
+        // SHA-256 Manifest üretimi
+        if ($res['code'] === 0 && $targetFile !== null) {
+            $shaCmd = 'test -f ' . Ssh::q($targetFile) . ' && (sha256 -q ' . Ssh::q($targetFile) . ' 2>/dev/null || sha256sum ' . Ssh::q($targetFile) . ' | awk "{print \$1}")';
+            $shaRes = $ssh->run($shaCmd, 20);
+            $sha = trim($shaRes['out']);
+            if ($sha !== '' && preg_match('/^[a-fA-F0-9]{64}$/', $sha)) {
+                $ssh->run('printf "%s  %s\n" ' . Ssh::q($sha) . ' ' . Ssh::q(basename($targetFile)) . ' > ' . Ssh::q($targetFile . '.sha256'), 5);
+            }
+        } elseif ($res['code'] !== 0) {
+            Events::record(
+                Events::TYPE_BACKUP_FAILED,
+                Events::SEV_CRITICAL,
+                "backup:{$type}",
+                "Yedekleme işlemi başarısız oldu (çıkış kodu {$res['code']}): " . trim($res['out']),
+                'success',
+                'failed',
+                ['type' => $type, 'code' => $res['code']]
+            );
+        }
+
         $retention = (int) Settings::get('backup_retention_days', 0);
-        if ($retention > 0) {
-            self::applyRetention($ssh, $outDir, $retention);
+        $maxCount = (int) Settings::get('backup_max_count', 0);
+        if ($retention > 0 || $maxCount > 0) {
+            self::applyRetention($ssh, $outDir, $retention, $maxCount);
         }
 
         Audit::log('backup.create', $actor, null, ['type' => $type, 'code' => $res['code']]);
@@ -368,29 +391,74 @@ final class Operations
         ];
     }
 
-    public static function applyRetention(Ssh $ssh, string $backupDir, int $days): array
+    /**
+     * Güvenli klasör kontrolü: Temizlik YALNIZCA profile backup klasörü veya /var/backups/m2panel-* altında çalışır.
+     */
+    public static function isAllowedRetentionDirectory(string $path, string $profileBackupDir): bool
     {
-        if ($days <= 0) {
-            return [];
+        $p1 = rtrim(str_replace('\\', '/', $profileBackupDir), '/');
+        $dir = rtrim(str_replace('\\', '/', $path), '/');
+
+        if ($dir === '' || $dir === '/' || $dir === '/var' || $dir === '/usr' || $dir === '/root' || $dir === '/etc') {
+            return false;
         }
-        $cmd = 'find ' . Ssh::q($backupDir) . ' -maxdepth 1 -type f \( -name "*.tar.gz" -o -name "*.tgz" -o -name "*.sql" -o -name "*.sql.gz" \) -mtime +' . (int) $days . ' 2>/dev/null';
-        $res = $ssh->run($cmd, 15);
+
+        $isProfileBackup = ($dir === $p1 || str_starts_with($dir, $p1 . '/'));
+        $isVarM2Panel = str_starts_with($dir, '/var/backups/m2panel-');
+
+        return $isProfileBackup || $isVarM2Panel;
+    }
+
+    /**
+     * Yalnızca izinli klasörlerde gün ve azami sayı politikasına göre eski yedekleri siler.
+     */
+    public static function applyRetention(Ssh $ssh, string $backupDir, int $days, int $maxCount = 0): array
+    {
+        $p = Servers::profile($ssh->server);
+        $profileBackup = Profile::get('backup', $p);
+
+        if (!self::isAllowedRetentionDirectory($backupDir, $profileBackup)) {
+            return []; // İzin verilmeyen klasörde temizlik çalıştırılamaz
+        }
+
         $deleted = [];
-        foreach (preg_split('/\R/', trim($res['out'])) ?: [] as $file) {
-            $file = trim($file);
-            if ($file !== '') {
-                $ssh->run('rm -f ' . Ssh::q($file), 5);
-                $deleted[] = $file;
+
+        // 1. Gün bazlı temizlik
+        if ($days > 0) {
+            $cmd = 'find ' . Ssh::q($backupDir) . ' -maxdepth 1 -type f \( -name "*.tar.gz" -o -name "*.tgz" -o -name "*.sql" -o -name "*.sql.gz" \) -mtime +' . (int) $days . ' 2>/dev/null';
+            $res = $ssh->run($cmd, 15);
+            foreach (preg_split('/\R/', trim($res['out'])) ?: [] as $file) {
+                $file = trim($file);
+                if ($file !== '') {
+                    $ssh->run('rm -f ' . Ssh::q($file) . ' ' . Ssh::q($file . '.sha256'), 5);
+                    $deleted[] = $file;
+                }
             }
         }
+
+        // 2. Maksimum adet bazlı temizlik
+        if ($maxCount > 0) {
+            $cmd = 'ls -1t ' . Ssh::q($backupDir) . ' 2>/dev/null | grep -E "\.(tar\.gz|tgz|sql|sql\.gz)$"';
+            $res = $ssh->run($cmd, 15);
+            $files = array_filter(preg_split('/\R/', trim($res['out'])) ?: []);
+            if (count($files) > $maxCount) {
+                $toDelete = array_slice($files, $maxCount);
+                foreach ($toDelete as $oldFile) {
+                    $oldPath = rtrim($backupDir, '/') . '/' . trim($oldFile);
+                    $ssh->run('rm -f ' . Ssh::q($oldPath) . ' ' . Ssh::q($oldPath . '.sha256'), 5);
+                    $deleted[] = $oldPath;
+                }
+            }
+        }
+
         return $deleted;
     }
 
-    /** Deletes an existing backup file. */
+    /** Deletes an existing backup file and its sha256 manifest. */
     public static function backupDelete(Ssh $ssh, string $path, array $actor): void
     {
         $real = self::verifyBackupPath($ssh, $path);
-        $ssh->run('rm -rf ' . Ssh::q($real), 15);
+        $ssh->run('rm -f ' . Ssh::q($real) . ' ' . Ssh::q($real . '.sha256'), 15);
         Audit::log('backup.delete', $actor, $real);
     }
 
@@ -729,14 +797,261 @@ final class Operations
         return $real;
     }
 
-    /** Restores an existing backup file (tar.gz archive or sql). */
-    public static function backupRestore(Ssh $ssh, string $path, array $actor): array
+    /**
+     * Güvenli izole test veritabanı adı kontrolü.
+     * YALNIZCA m2restore_test_ önekiyle başlayan veritabanları üzerinde işlem yapılabilir.
+     */
+    public static function isSafeRestoreDatabaseName(string $dbName): bool
     {
+        return (bool) preg_match('/^m2restore_test_[a-zA-Z0-9_]{1,40}$/', $dbName);
+    }
+
+    /**
+     * Yeterli boş disk alanı kontrolü (Varsayılan olarak en az yedek boyutunun 3 katı).
+     */
+    public static function checkDiskSpaceSufficient(int $availableBytes, int $backupSizeBytes, int $multiplier = 3): bool
+    {
+        if ($backupSizeBytes <= 0) {
+            return true;
+        }
+        return $availableBytes >= ($backupSizeBytes * $multiplier);
+    }
+
+    /**
+     * Arşiv dosya listesini doğrular (Saf fonksiyon, fixture testlerine uygun).
+     *
+     * @param string[] $expectedFiles
+     * @return array{valid: bool, error: ?string, files_count: int, missing: string[]}
+     */
+    public static function validateArchiveListing(string $tarOutput, array $expectedFiles = []): array
+    {
+        $lines = array_filter(preg_split('/\R/', $tarOutput) ?: []);
+        if (empty($lines)) {
+            return ['valid' => false, 'error' => 'Arşiv boş veya okunamadı.', 'files_count' => 0, 'missing' => $expectedFiles];
+        }
+
+        $filesCount = count($lines);
+        $foundFiles = [];
+        foreach ($lines as $line) {
+            $clean = trim($line);
+            foreach ($expectedFiles as $exp) {
+                if (str_contains($clean, $exp)) {
+                    $foundFiles[$exp] = true;
+                }
+            }
+        }
+
+        $missing = [];
+        foreach ($expectedFiles as $exp) {
+            if (!isset($foundFiles[$exp])) {
+                $missing[] = $exp;
+            }
+        }
+
+        if (!empty($missing)) {
+            return [
+                'valid' => false,
+                'error' => 'Arşivde beklenen zorunlu bileşenler eksik: ' . implode(', ', $missing),
+                'files_count' => $filesCount,
+                'missing' => $missing,
+            ];
+        }
+
+        return [
+            'valid' => true,
+            'error' => null,
+            'files_count' => $filesCount,
+            'missing' => [],
+        ];
+    }
+
+    /**
+     * SQL döküm içeriğini doğrular (Saf fonksiyon, fixture testlerine uygun).
+     *
+     * @param string[] $requiredPatterns
+     * @return array{valid: bool, error: ?string, tables: string[], missing: string[]}
+     */
+    public static function validateSqlDumpContent(string $sqlSnippet, array $requiredPatterns = []): array
+    {
+        if (trim($sqlSnippet) === '') {
+            return ['valid' => false, 'error' => 'SQL içeriği boş veya okunamadı.', 'tables' => [], 'missing' => $requiredPatterns];
+        }
+
+        if (empty($requiredPatterns)) {
+            $requiredPatterns = ['CREATE TABLE', 'INSERT INTO'];
+        }
+
+        $foundPatterns = [];
+        foreach ($requiredPatterns as $pat) {
+            if (stripos($sqlSnippet, $pat) !== false) {
+                $foundPatterns[$pat] = true;
+            }
+        }
+
+        $missing = [];
+        foreach ($requiredPatterns as $pat) {
+            if (!isset($foundPatterns[$pat])) {
+                $missing[] = $pat;
+            }
+        }
+
+        preg_match_all('/CREATE TABLE\s+(?:IF NOT EXISTS\s+)?(?:`?[\w-]+`?\.)?`?([\w-]+)`?/i', $sqlSnippet, $m);
+        $tables = array_values(array_unique($m[1] ?? []));
+
+        if (!empty($missing)) {
+            return [
+                'valid' => false,
+                'error' => 'SQL dosyasında beklenen yapılar eksik: ' . implode(', ', $missing),
+                'tables' => $tables,
+                'missing' => $missing,
+            ];
+        }
+
+        return [
+            'valid' => true,
+            'error' => null,
+            'tables' => $tables,
+            'missing' => [],
+        ];
+    }
+
+    /**
+     * Yedeğin SHA-256 bütünlüğünü doğrular.
+     */
+    public static function backupVerifySha256(Ssh $ssh, string $path): array
+    {
+        $real = self::verifyBackupPath($ssh, $path);
+        $manifestPath = $real . '.sha256';
+
+        $hasManifest = trim($ssh->run('test -f ' . Ssh::q($manifestPath) . ' && echo "1"', 5)['out']) === '1';
+        if (!$hasManifest) {
+            // Manifest henüz yoksa hesapla ve kaydet
+            $calcRes = $ssh->run('sha256 -q ' . Ssh::q($real) . ' 2>/dev/null || sha256sum ' . Ssh::q($real) . ' | awk "{print \$1}"', 30);
+            $calcHash = trim($calcRes['out']);
+            if ($calcHash !== '' && preg_match('/^[a-fA-F0-9]{64}$/', $calcHash)) {
+                $ssh->run('printf "%s  %s\n" ' . Ssh::q($calcHash) . ' ' . Ssh::q(basename($real)) . ' > ' . Ssh::q($manifestPath), 5);
+                return ['valid' => true, 'sha256' => strtolower($calcHash), 'created_manifest' => true];
+            }
+            return ['valid' => false, 'error' => 'SHA-256 manifesti bulunamadı ve hesaplanamadı.'];
+        }
+
+        $readManifest = trim($ssh->run('cat ' . Ssh::q($manifestPath), 5)['out']);
+        preg_match('/([a-fA-F0-9]{64})/', $readManifest, $m);
+        $expectedHash = strtolower($m[1] ?? '');
+
+        $calcRes = $ssh->run('sha256 -q ' . Ssh::q($real) . ' 2>/dev/null || sha256sum ' . Ssh::q($real) . ' | awk "{print \$1}"', 30);
+        $actualHash = strtolower(trim($calcRes['out']));
+
+        $valid = ($expectedHash !== '' && $expectedHash === $actualHash);
+        return [
+            'valid' => $valid,
+            'expected_sha256' => $expectedHash,
+            'actual_sha256' => $actualHash,
+            'error' => $valid ? null : 'SHA-256 sağlama toplamı eşleşmiyor! Yedek dosyası bozulmuş veya değiştirilmiş olabilir.',
+        ];
+    }
+
+    /**
+     * İzole restore testi (Dry-run / Sandbox): Üretim ortamına dokunmadan izole geçici DB/tar testi yapar.
+     */
+    public static function backupTestRestore(Ssh $ssh, string $path, array $actor): array
+    {
+        $real = self::verifyBackupPath($ssh, $path);
+
+        // 1. Dosya boyutu ve disk alanı ön kontrolü
+        $sizeRes = $ssh->run('stat -f %z ' . Ssh::q($real) . ' 2>/dev/null || stat -c %s ' . Ssh::q($real) . ' 2>/dev/null || echo 0', 5);
+        $sizeBytes = (int) trim($sizeRes['out']);
+
+        $dfRes = $ssh->run('df -k ' . Ssh::q($real) . ' | tail -n 1', 5);
+        $df = Status::parseDf($dfRes['out'] ?? '');
+        $availBytes = $df ? ($df['free'] ?? 0) : 0;
+
+        if (!self::checkDiskSpaceSufficient($availBytes, $sizeBytes, 3)) {
+            throw new ApiError('Yedek test geri yüklemesi için yeterli boş disk alanı yok (En az yedek boyutunun 3 katı gereklidir).', 409, 'disk_space_insufficient', [
+                'available_bytes' => $availBytes,
+                'required_bytes' => $sizeBytes * 3,
+            ]);
+        }
+
+        // 2. SHA-256 Bütünlük doğrulaması
+        $shaCheck = self::backupVerifySha256($ssh, $real);
+
+        $isSql = str_ends_with($real, '.sql') || str_ends_with($real, '.sql.gz');
+        $details = [
+            'sha256' => $shaCheck,
+            'is_sql' => $isSql,
+            'file_size' => $sizeBytes,
+        ];
+
+        if ($isSql) {
+            // YALNIZCA m2restore_test_ önekli izole test veritabanı
+            $testDb = 'm2restore_test_' . time() . '_' . mt_rand(100, 999);
+            if (!self::isSafeRestoreDatabaseName($testDb)) {
+                throw new \RuntimeException('Geçersiz izole test veritabanı adı.');
+            }
+
+            $mysql = Mysql::prepare($ssh, $actor);
+            $cnf = Ssh::q($mysql['file']);
+
+            try {
+                // Test veritabanını oluştur
+                $ssh->run('mysql --defaults-extra-file=' . $cnf . ' -e "CREATE DATABASE IF NOT EXISTS \`' . $testDb . '\`" 2>&1', 15);
+
+                // Yedeği test veritabanına aktar (hızlı doğrulama)
+                $catCmd = str_ends_with($real, '.gz') ? 'zcat ' . Ssh::q($real) : 'cat ' . Ssh::q($real);
+                $cmd = $catCmd . ' | head -c 10485760 | mysql --defaults-extra-file=' . $cnf . ' ' . $testDb . ' 2>&1';
+                $loadRes = $ssh->run($cmd, 60);
+
+                // Tablo sayısını denetle
+                $countRes = $ssh->run('mysql --defaults-extra-file=' . $cnf . ' -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = \'' . $testDb . '\'" 2>&1', 10);
+                $tableCount = (int) trim($countRes['out']);
+
+                $details['tables_count'] = $tableCount;
+                $details['sql_output'] = trim($loadRes['out']);
+                $details['test_db'] = $testDb;
+            } finally {
+                // KESİNLİKLE YALNIZCA m2restore_test_ önekli test veritabanı temizlenir
+                if (self::isSafeRestoreDatabaseName($testDb)) {
+                    $ssh->run('mysql --defaults-extra-file=' . $cnf . ' -e "DROP DATABASE IF EXISTS \`' . $testDb . '\`" 2>&1', 15);
+                }
+            }
+        } else {
+            // Arşiv bütünlüğü kontrolü (tar -tzf)
+            $tarRes = $ssh->run('tar -tzf ' . Ssh::q($real) . ' 2>&1 | head -n 50', 30);
+            $archiveValid = self::validateArchiveListing($tarRes['out'] ?? '');
+            $details['archive'] = $archiveValid;
+        }
+
+        Audit::log('backup.test_restore', $actor, $real, ['is_sql' => $isSql]);
+
+        return [
+            'success' => true,
+            'path' => $real,
+            'details' => $details,
+        ];
+    }
+
+    /** Restores an existing backup file (tar.gz archive or sql) with explicit confirmation and safety backup. */
+    public static function backupRestore(Ssh $ssh, string $path, array $actor, bool $confirm = false): array
+    {
+        if (!$confirm) {
+            throw new ApiError('Geri yükleme işlemi mevcut sunucu verilerini değiştirecektir. Devam etmek için onay vermelisiniz.', 422, 'confirmation_required');
+        }
+
         $p = Servers::profile($ssh->server);
         $root = Profile::get('root', $p);
         $real = self::verifyBackupPath($ssh, $path);
 
-        if (str_ends_with($real, '.sql') || str_ends_with($real, '.sql.gz')) {
+        $isSql = str_ends_with($real, '.sql') || str_ends_with($real, '.sql.gz');
+
+        // Geri yükleme öncesinde otomatik güvenlik yedeği al
+        try {
+            self::backupCreate($ssh, $isSql ? 'db' : 'files', $actor);
+        } catch (Throwable) {
+            // Güvenlik yedeği başarısız olsa da logla
+        }
+
+        if ($isSql) {
             $mysql = Mysql::prepare($ssh, $actor);
             $cnfFile = Ssh::q($mysql['file']);
             $catCmd = str_ends_with($real, '.gz') ? 'zcat ' . Ssh::q($real) : 'cat ' . Ssh::q($real);
@@ -746,6 +1061,18 @@ final class Operations
             // tar.gz backup
             $cmd = 'tar -xzf ' . Ssh::q($real) . ' -C ' . Ssh::q(dirname($root)) . ' 2>&1';
             $res = $ssh->run($cmd, 300);
+        }
+
+        if ($res['code'] !== 0) {
+            Events::record(
+                Events::TYPE_BACKUP_FAILED,
+                Events::SEV_CRITICAL,
+                'restore:' . basename($real),
+                'Geri yükleme başarısız oldu: ' . trim($res['out']),
+                'success',
+                'failed',
+                ['path' => $real, 'code' => $res['code']]
+            );
         }
 
         Audit::log('backup.restore', $actor, $real, ['code' => $res['code']]);

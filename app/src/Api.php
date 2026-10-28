@@ -794,7 +794,9 @@ final class Api
                 Operations::backupDelete(Ssh::connect(null, null, $u), $in()->str('path', 1, 500, 'Yedek yolu'), $u);
                 return ['deleted' => true];
             }],
-            'POST ops/backups/restore' => ['perm' => 'settings.manage', 'fn' => fn(array $u) => Operations::backupRestore(Ssh::connect(null, null, $u), $in()->str('path', 1, 500, 'Yedek yolu'), $u)],
+            'POST ops/backups/restore' => ['perm' => 'settings.manage', 'fn' => fn(array $u) => Operations::backupRestore(Ssh::connect(null, null, $u), $in()->str('path', 1, 500, 'Yedek yolu'), $u, $in()->bool('confirm'))],
+            'POST ops/backups/test-restore' => ['perm' => 'settings.manage', 'fn' => fn(array $u) => Operations::backupTestRestore(Ssh::connect(null, null, $u), $in()->str('path', 1, 500, 'Yedek yolu'), $u)],
+            'POST ops/backups/verify-sha256' => ['perm' => 'settings.manage', 'fn' => fn(array $u) => Operations::backupVerifySha256(Ssh::connect(null, null, $u), $in()->str('path', 1, 500, 'Yedek yolu'))],
             'POST ops/diff' => ['perm' => 'files.read', 'fn' => fn(array $u) => Operations::fileDiff(Ssh::connect(), $in()->str('file1', 1, 500, 'Dosya 1'), $in()->optStr('file2', 0, 500), $u)],
             'GET ops/perf' => ['perm' => 'dashboard', 'fn' => fn() => Operations::performanceStats(Ssh::connect())],
             'GET ops/watchdog' => ['perm' => 'server.control', 'fn' => function (array $u) {
