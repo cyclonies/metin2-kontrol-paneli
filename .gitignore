@@ -21,6 +21,7 @@ storage/avatars/*
 !storage/logs/.gitkeep
 !storage/cache/.gitkeep
 !storage/avatars/.gitkeep
+!storage/backups/.gitkeep
 !storage/.htaccess
 !storage/index.html
 !storage/installed.lock

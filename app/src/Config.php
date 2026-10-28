@@ -52,6 +52,13 @@ final class Config
     public static function storage(string $relative = ''): string
     {
         $base = rtrim(str_replace('\\', '/', (string) self::get('storage_path')), '/');
-        return $relative === '' ? $base : $base . '/' . ltrim($relative, '/');
+        $full = $relative === '' ? $base : $base . '/' . ltrim($relative, '/');
+        if ($relative !== '') {
+            $dir = dirname($full);
+            if (!is_dir($dir)) {
+                @mkdir($dir, 0775, true);
+            }
+        }
+        return $full;
     }
 }

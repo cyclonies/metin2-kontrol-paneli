@@ -5,6 +5,15 @@ require_once dirname(__DIR__) . '/vendor/autoload.php';
 
 \M2\Config::load(dirname(__DIR__) . '/app/config.php');
 
+// Ensure all essential storage directories exist during tests
+$storageBase = dirname(__DIR__) . '/storage';
+foreach (['', '/tmp', '/logs', '/cache', '/sessions', '/avatars', '/backups'] as $sub) {
+    $dir = $storageBase . $sub;
+    if (!is_dir($dir)) {
+        @mkdir($dir, 0777, true);
+    }
+}
+
 // Provide lightweight fallback when running without vendor-installed PHPUnit
 if (!class_exists(\PHPUnit\Framework\TestCase::class)) {
     // Dynamic class alias or definition
