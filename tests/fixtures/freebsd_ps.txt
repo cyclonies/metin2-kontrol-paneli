@@ -1,0 +1,4 @@
+    1   0.0   1284   10-04:20:15 /sbin/init --
+ 1234   1.5 245760      01:45:10 /usr/home/game/cores/auth/auth
+ 1235   2.8 512000      01:45:08 /usr/home/game/cores/db/db
+ 1236  12.4 921600      01:45:00 /usr/home/game/cores/channel1/core1/game

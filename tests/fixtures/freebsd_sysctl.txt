@@ -1,0 +1,9 @@
+hw.ncpu: 4
+hw.physmem: 8589934592
+hw.pagesize: 4096
+vm.stats.vm.v_free_count: 524288
+vm.stats.vm.v_inactive_count: 262144
+vm.stats.vm.v_cache_count: 131072
+vm.stats.vm.v_laundry_count: 65536
+kern.boottime: { sec = 1793000000, usec = 123456 } Mon Oct 26 10:00:00 2026
+vm.loadavg: { 0.45 0.52 0.60 }

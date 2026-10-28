@@ -1,0 +1,2 @@
+Filesystem   1024-blocks    Used   Avail Capacity  Mounted on
+/dev/ada0p2     51606144 8256980 39220672      17%  /

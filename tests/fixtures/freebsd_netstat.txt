@@ -1,0 +1,4 @@
+Name    Mtu Network       Address              Ipkts Ierrs Idrop     Ibytes    Opkts Oerrs     Obytes  Coll
+em0    1500 <Link#1>      00:0c:29:ab:cd:ef   250000     0     0  128000000   180000     0   96000000     0
+em0       - fe80::%em0/64 fe80::20c:29ff:feab      0     -     -          0        0     -          0     -
+lo0   16384 <Link#2>      lo0                  12000     0     0    1500000    12000     0    1500000     0

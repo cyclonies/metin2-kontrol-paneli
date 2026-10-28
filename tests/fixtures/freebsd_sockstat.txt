@@ -1,0 +1,4 @@
+USER     COMMAND    PID   FD PROTO  LOCAL ADDRESS         FOREIGN ADDRESS      
+root     auth       1234  4  tcp4   *:11002               *:*
+root     db         1235  5  tcp4   *:15000               *:*
+root     game       1236  6  tcp4   *:13000               *:*

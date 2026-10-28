@@ -6,9 +6,19 @@ declare(strict_types=1);
 
 namespace M2;
 
-/** Server health and per-service state, collected with a single SSH command (FreeBSD). */
+use Throwable;
+
+/**
+ * Server health and per-service state, collected via SSH (FreeBSD priority, Linux secondary).
+ * Pure parsers are testable with fixtures without requiring a live server.
+ */
 final class Status
 {
+    public const CACHE_TTL = 90; // saniye
+
+    /**
+     * Canlı sunucudan tüm metrikleri ve servis durumlarını toplar.
+     */
     public static function collect(Ssh $ssh): array
     {
         $p = Servers::profile($ssh->server);
@@ -24,16 +34,18 @@ final class Status
         $s[] = 'echo @@TIME; date +%s 2>/dev/null';
         $s[] = 'echo @@UNAME; uname -srm 2>/dev/null';
         $s[] = 'echo @@SYS';
-        $s[] = 'sysctl hw.ncpu hw.physmem hw.pagesize vm.stats.vm.v_free_count vm.stats.vm.v_inactive_count vm.stats.vm.v_cache_count vm.stats.vm.v_laundry_count kern.boottime vm.loadavg 2>/dev/null';
+        $s[] = 'sysctl hw.ncpu hw.physmem hw.pagesize vm.stats.vm.v_free_count vm.stats.vm.v_inactive_count vm.stats.vm.v_cache_count vm.stats.vm.v_laundry_count kern.boottime vm.loadavg 2>/dev/null || cat /proc/meminfo /proc/loadavg /proc/uptime 2>/dev/null';
         $s[] = 'echo @@CP1; sysctl -n kern.cp_time 2>/dev/null; sleep 0.5; echo @@CP2; sysctl -n kern.cp_time 2>/dev/null';
         $s[] = 'echo @@DF; df -k ' . $q($root) . ' 2>/dev/null | tail -n 1';
+        $s[] = 'echo @@SWAP; swapinfo -k 2>/dev/null || cat /proc/swaps 2>/dev/null';
+        $s[] = 'echo @@NET; netstat -inb 2>/dev/null || cat /proc/net/dev 2>/dev/null';
         $s[] = 'echo @@PS; ps -ax -o pid= -o pcpu= -o rss= -o etime= -o command= 2>/dev/null || ps -axo pid=,pcpu=,rss=,etime=,comm= 2>/dev/null';
         $s[] = 'echo @@PID';
         foreach ($cores as $c) {
             $s[] = 'printf "%s\t%s\n" ' . $q($c['path']) . ' "$(cat ' . $q($c['path'] . '/pid') . ' 2>/dev/null | head -n 1)"';
         }
         if ($ports) {
-            $s[] = 'echo @@PORTS; sockstat -46l -P tcp -p ' . implode(',', $ports) . ' 2>/dev/null';
+            $s[] = 'echo @@PORTS; sockstat -46l -P tcp -p ' . implode(',', $ports) . ' 2>/dev/null || ss -tlpn 2>/dev/null';
         }
         if ($gamePorts) {
             $s[] = 'echo @@CONN; sockstat -46c -P tcp -p ' . implode(',', $gamePorts) . ' 2>/dev/null | tail -n +2 | wc -l';
@@ -43,30 +55,16 @@ final class Status
         $res = $ssh->run(implode("\n", $s), 30);
         $sec = self::sections($res['out']);
 
-        $sys = [];
-        foreach ($sec['SYS'] ?? [] as $line) {
-            if (preg_match('/^([\w.]+):\s*(.*)$/', $line, $m)) {
-                $sys[$m[1]] = trim($m[2]);
-            }
-        }
-        $ps = [];
-        foreach ($sec['PS'] ?? [] as $line) {
-            if (preg_match('/^\s*(\d+)\s+([\d.]+)\s+(\d+)\s+(\S+)\s+(.+)$/', $line, $m)) {
-                $ps[(int) $m[1]] = ['cpu' => (float) $m[2], 'rss_kb' => (int) $m[3], 'uptime' => self::etime($m[4]), 'comm' => trim($m[5])];
-            }
-        }
+        $sys = self::parseFreeBsdSysctl($sec['SYS'] ?? []);
+        $ps = self::parsePs($sec['PS'] ?? []);
+
         $pidFiles = [];
         foreach ($sec['PID'] ?? [] as $line) {
             [$path, $pid] = array_pad(explode("\t", $line, 2), 2, '');
             $pidFiles[$path] = ctype_digit(trim($pid)) ? (int) trim($pid) : null;
         }
-        $listening = [];
-        foreach ($sec['PORTS'] ?? [] as $line) {
-            $cols = preg_split('/\s+/', trim($line)) ?: [];
-            if (count($cols) >= 6 && ctype_digit($cols[2]) && preg_match('/:(\d+)$/', $cols[5], $m)) {
-                $listening[(int) $m[1]] ??= ['pid' => (int) $cols[2], 'comm' => $cols[1]];
-            }
-        }
+
+        $listening = self::parsePorts($sec['PORTS'] ?? []);
 
         $method = $p['check'];
         $services = [];
@@ -116,13 +114,93 @@ final class Status
             default => 'partial',
         };
 
-        return [
+        $result = [
             'checked_at' => time(),
             'method' => $method,
             'services' => $services,
             'summary' => ['state' => $summaryState, 'running' => $running, 'total' => $total],
             'metrics' => self::metrics($sys, $sec, $ps, $p),
+            'stale' => false,
+            'age_seconds' => 0,
         ];
+
+        // Cache dosyasını güncelle
+        self::saveCache($result);
+
+        return $result;
+    }
+
+    /**
+     * Cache'ten veya canlı sunucudan verileri döndürür.
+     * Bayat veri (stale) durumunu net olarak bildirir.
+     */
+    public static function cached(?Ssh $ssh = null, bool $force = false): array
+    {
+        $now = time();
+        $cached = self::readCache();
+
+        if ($cached !== null && !$force) {
+            $age = $now - (int) ($cached['checked_at'] ?? 0);
+            if ($age <= self::CACHE_TTL) {
+                $cached['stale'] = false;
+                $cached['age_seconds'] = $age;
+                return $cached;
+            }
+        }
+
+        // Cache eski veya force istenmişse ve SSH varsa canlı çek
+        if ($ssh !== null) {
+            try {
+                return self::collect($ssh);
+            } catch (Throwable $e) {
+                if ($cached !== null) {
+                    $age = $now - (int) ($cached['checked_at'] ?? 0);
+                    $cached['stale'] = true;
+                    $cached['stale_reason'] = 'Canlı veri alınamadı, SSH bağlantı hatası: ' . $e->getMessage();
+                    $cached['age_seconds'] = $age;
+                    return $cached;
+                }
+                throw $e;
+            }
+        }
+
+        // SSH yoksa ve mevcut cache varsa bayat olarak dön
+        if ($cached !== null) {
+            $age = $now - (int) ($cached['checked_at'] ?? 0);
+            $cached['stale'] = $age > self::CACHE_TTL;
+            $cached['stale_reason'] = $age > self::CACHE_TTL ? "Veri {$age} saniyedir güncellenmedi (beklenen: <" . self::CACHE_TTL . "s)" : null;
+            $cached['age_seconds'] = $age;
+            return $cached;
+        }
+
+        return [
+            'checked_at' => null,
+            'method' => 'unknown',
+            'services' => [],
+            'summary' => ['state' => 'unknown', 'running' => 0, 'total' => 0],
+            'metrics' => [],
+            'stale' => true,
+            'stale_reason' => 'Henüz toplanmış sunucu metriği bulunamadı.',
+            'age_seconds' => null,
+        ];
+    }
+
+    private static function saveCache(array $data): void
+    {
+        @file_put_contents(
+            Config::storage('tmp/server_metrics_cache.json'),
+            json_encode($data, JSON_UNESCAPED_SLASHES)
+        );
+    }
+
+    private static function readCache(): ?array
+    {
+        $file = Config::storage('tmp/server_metrics_cache.json');
+        if (!is_file($file)) {
+            return null;
+        }
+        $data = json_decode((string) file_get_contents($file), true);
+        return is_array($data) ? $data : null;
     }
 
     private static function metrics(array $sys, array $sec, array $ps, array $p): array
@@ -137,10 +215,9 @@ final class Status
                 + (int) ($sys['vm.stats.vm.v_cache_count'] ?? 0);
             $memUsed = max(0, $phys - $freePages * $page);
         }
-        $load = null;
-        if (isset($sys['vm.loadavg']) && preg_match_all('/[\d.]+/', $sys['vm.loadavg'], $m) && count($m[0]) >= 3) {
-            $load = array_map('floatval', array_slice($m[0], 0, 3));
-        }
+
+        $load = self::parseLoadavg($sys['vm.loadavg'] ?? '');
+
         $serverTime = isset($sec['TIME'][0]) && ctype_digit(trim($sec['TIME'][0])) ? (int) trim($sec['TIME'][0]) : time();
         $boot = isset($sys['kern.boottime']) && preg_match('/sec\s*=\s*(\d+)/', $sys['kern.boottime'], $m) ? (int) $m[1] : null;
         $uptimeSec = $boot ? max(0, $serverTime - $boot) : null;
@@ -156,10 +233,11 @@ final class Status
             }
         }
 
-        $disk = null;
-        $cols = preg_split('/\s+/', trim($sec['DF'][0] ?? '')) ?: [];
-        if (count($cols) >= 4 && ctype_digit($cols[1]) && ctype_digit($cols[2])) {
-            $disk = ['total' => (int) $cols[1] * 1024, 'used' => (int) $cols[2] * 1024, 'mount' => end($cols)];
+        $disk = self::parseDf($sec['DF'][0] ?? '');
+        $swap = self::parseSwapinfo($sec['SWAP'] ?? []);
+        $net = self::parseNetstat($sec['NET'] ?? []);
+        if (empty($net)) {
+            $net = self::parseProcNetDev($sec['NET'] ?? []);
         }
 
         $conn = isset($sec['CONN'][0]) && ctype_digit(trim($sec['CONN'][0])) ? (int) trim($sec['CONN'][0]) : null;
@@ -172,6 +250,8 @@ final class Status
             'mem_total' => $phys,
             'mem_used' => $memUsed,
             'disk' => $disk,
+            'swap' => $swap,
+            'network' => $net,
             'boot_time' => $boot,
             'uptime_sec' => $uptimeSec,
             'server_time' => $serverTime,
@@ -180,8 +260,12 @@ final class Status
         ];
     }
 
+    /* =====================================================================
+       Saf (Pure) Ayrıştırıcı Fonksiyonlar (Fixture Testleri İçin)
+       ===================================================================== */
+
     /** @return array<string, string[]> lines grouped by @@MARKER */
-    private static function sections(string $out): array
+    public static function sections(string $out): array
     {
         $sections = [];
         $current = null;
@@ -198,8 +282,183 @@ final class Status
         return $sections;
     }
 
+    /** FreeBSD sysctl çıktısını anahtar-değer sözlüğüne çevirir. */
+    public static function parseFreeBsdSysctl(array $lines): array
+    {
+        $sys = [];
+        foreach ($lines as $line) {
+            if (preg_match('/^([\w.]+):\s*(.*)$/', $line, $m)) {
+                $sys[$m[1]] = trim($m[2]);
+            }
+        }
+        return $sys;
+    }
+
+    /** df -k çıktısını ayrıştırır (FreeBSD ve Linux uyumlu). */
+    public static function parseDf(string $line): ?array
+    {
+        $cols = preg_split('/\s+/', trim($line)) ?: [];
+        if (count($cols) < 5) {
+            return null;
+        }
+        // FreeBSD: Filesystem 1024-blocks Used Avail Capacity Mounted on
+        // Linux:   Filesystem 1K-blocks   Used Available Use% Mounted on
+        if (ctype_digit($cols[1]) && ctype_digit($cols[2])) {
+            $totalKb = (int) $cols[1];
+            $usedKb = (int) $cols[2];
+            $availKb = isset($cols[3]) && ctype_digit($cols[3]) ? (int) $cols[3] : max(0, $totalKb - $usedKb);
+            $mount = end($cols);
+            $pct = $totalKb > 0 ? round(($usedKb / $totalKb) * 100, 1) : 0.0;
+
+            return [
+                'total' => $totalKb * 1024,
+                'used' => $usedKb * 1024,
+                'free' => $availKb * 1024,
+                'pct' => $pct,
+                'mount' => $mount,
+            ];
+        }
+        return null;
+    }
+
+    /** ps çıktısını (pid, pcpu, rss_kb, etime, comm) ayrıştırır. */
+    public static function parsePs(array $lines): array
+    {
+        $ps = [];
+        foreach ($lines as $line) {
+            if (preg_match('/^\s*(\d+)\s+([\d.]+)\s+(\d+)\s+(\S+)\s+(.+)$/', $line, $m)) {
+                $ps[(int) $m[1]] = [
+                    'cpu' => (float) $m[2],
+                    'rss_kb' => (int) $m[3],
+                    'uptime' => self::etime($m[4]),
+                    'comm' => trim($m[5]),
+                ];
+            }
+        }
+        return $ps;
+    }
+
+    /** sockstat / ss dinlenen port çıktısını ayrıştırır. */
+    public static function parsePorts(array $lines): array
+    {
+        $listening = [];
+        foreach ($lines as $line) {
+            $line = trim($line);
+            // FreeBSD sockstat: USER COMMAND PID FD PROTO LOCAL ADDRESS FOREIGN ADDRESS
+            $cols = preg_split('/\s+/', $line) ?: [];
+            if (count($cols) >= 6 && ctype_digit($cols[2]) && preg_match('/:(\d+)$/', $cols[5], $m)) {
+                $listening[(int) $m[1]] ??= ['pid' => (int) $cols[2], 'comm' => $cols[1]];
+                continue;
+            }
+            // Linux ss: LISTEN 0 128 0.0.0.0:13000 0.0.0.0:* users:(("game",pid=1234,fd=4))
+            if (preg_match('/:(\d+)\s+.*pid=(\d+)/', $line, $m)) {
+                $comm = preg_match('/"([^"]+)"/', $line, $cm) ? $cm[1] : 'unknown';
+                $listening[(int) $m[1]] ??= ['pid' => (int) $m[2], 'comm' => $comm];
+            }
+        }
+        return $listening;
+    }
+
+    /** FreeBSD swapinfo -k çıktısını ayrıştırır. */
+    public static function parseSwapinfo(array $lines): ?array
+    {
+        // Örnek: Device 1K-blocks Used Avail Capacity
+        //        /dev/ada0p3 2097152 0 2097152 0%
+        foreach ($lines as $line) {
+            $cols = preg_split('/\s+/', trim($line)) ?: [];
+            if (count($cols) >= 4 && ctype_digit($cols[1]) && ctype_digit($cols[2])) {
+                $total = (int) $cols[1] * 1024;
+                $used = (int) $cols[2] * 1024;
+                return [
+                    'total' => $total,
+                    'used' => $used,
+                    'free' => max(0, $total - $used),
+                    'pct' => $total > 0 ? round(($used / $total) * 100, 1) : 0.0,
+                ];
+            }
+        }
+        return null;
+    }
+
+    /** FreeBSD netstat -inb çıktısını ayrıştırır. */
+    public static function parseNetstat(array $lines): array
+    {
+        // Name Mtu Network Address Ipkts Ierrs Idrop Ibytes Opkts Oerrs Obytes Coll
+        // em0  1500 <Link#1> ... 12345 0 0 1024000 54321 0 2048000 0
+        $interfaces = [];
+        foreach ($lines as $line) {
+            $cols = preg_split('/\s+/', trim($line)) ?: [];
+            if (count($cols) >= 11 && str_contains($cols[2] ?? '', '<Link')) {
+                $iface = $cols[0];
+                if ($iface === 'lo0') {
+                    continue; // loopback atla
+                }
+                $ibytes = isset($cols[7]) && ctype_digit($cols[7]) ? (int) $cols[7] : 0;
+                $obytes = isset($cols[10]) && ctype_digit($cols[10]) ? (int) $cols[10] : 0;
+                $interfaces[$iface] = [
+                    'rx_bytes' => $ibytes,
+                    'tx_bytes' => $obytes,
+                ];
+            }
+        }
+        return $interfaces;
+    }
+
+    /** Linux /proc/net/dev çıktısını ayrıştırır. */
+    public static function parseProcNetDev(array $lines): array
+    {
+        $interfaces = [];
+        foreach ($lines as $line) {
+            if (preg_match('/^\s*([a-zA-Z0-9_-]+):\s*(\d+)\s+\d+\s+\d+\s+\d+\s+\d+\s+\d+\s+\d+\s+\d+\s+(\d+)/', $line, $m)) {
+                $iface = $m[1];
+                if ($iface === 'lo') {
+                    continue;
+                }
+                $interfaces[$iface] = [
+                    'rx_bytes' => (int) $m[2],
+                    'tx_bytes' => (int) $m[3],
+                ];
+            }
+        }
+        return $interfaces;
+    }
+
+    /** Linux /proc/meminfo çıktısını ayrıştırır. */
+    public static function parseProcMeminfo(array $lines): array
+    {
+        $info = [];
+        foreach ($lines as $line) {
+            if (preg_match('/^(\w+):\s*(\d+)/', $line, $m)) {
+                $info[$m[1]] = (int) $m[2] * 1024; // kB -> Bytes
+            }
+        }
+        $total = $info['MemTotal'] ?? 0;
+        $avail = $info['MemAvailable'] ?? ($info['MemFree'] ?? 0);
+        $used = max(0, $total - $avail);
+
+        $swapTotal = $info['SwapTotal'] ?? 0;
+        $swapFree = $info['SwapFree'] ?? 0;
+        $swapUsed = max(0, $swapTotal - $swapFree);
+
+        return [
+            'mem_total' => $total,
+            'mem_used' => $used,
+            'swap_total' => $swapTotal,
+            'swap_used' => $swapUsed,
+        ];
+    }
+
+    /** Load average değerini ayrıştırır (1, 5, 15 dk). */
+    public static function parseLoadavg(string $str): ?array
+    {
+        if (preg_match_all('/[\d.]+/', $str, $m) && count($m[0]) >= 3) {
+            return array_map('floatval', array_slice($m[0], 0, 3));
+        }
+        return null;
+    }
+
     /** "user nice sys intr idle" → int[5] */
-    private static function cpTime(string $line): ?array
+    public static function cpTime(string $line): ?array
     {
         $parts = preg_split('/\s+/', trim($line)) ?: [];
         if (count($parts) < 5) {
@@ -209,7 +468,7 @@ final class Status
     }
 
     /** ps etime "[[dd-]hh:]mm:ss" → seconds */
-    private static function etime(string $s): ?int
+    public static function etime(string $s): ?int
     {
         if (!preg_match('/^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)$/', $s, $m)) {
             return null;
@@ -218,7 +477,7 @@ final class Status
     }
 
     /** FreeBSD truncates comm to 19 characters. */
-    private static function sameProgram(string $comm, string $bin): bool
+    public static function sameProgram(string $comm, string $bin): bool
     {
         if ($comm === $bin || (strlen($comm) >= 19 && str_starts_with($bin, $comm))) {
             return true;
@@ -236,7 +495,7 @@ final class Status
         return false;
     }
 
-    private static function countProgram(array $ps, string $bin): int
+    public static function countProgram(array $ps, string $bin): int
     {
         return count(array_filter($ps, static fn($p) => self::sameProgram($p['comm'], $bin)));
     }

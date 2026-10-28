@@ -383,7 +383,7 @@ final class Api
             }],
 
             /* ---------------- status & control ---------------- */
-            'GET status' => ['perm' => 'dashboard', 'fn' => fn() => ['status' => Status::collect(Ssh::connect())]],
+            'GET status' => ['perm' => 'dashboard', 'fn' => fn() => ['status' => Status::cached(Ssh::connect(), (bool) Request::query('fresh'))]],
             'POST control' => ['perm' => 'server.control', 'fn' => function (array $u) use ($in) {
                 $i = $in();
                 $inputs = [];
@@ -804,6 +804,43 @@ final class Api
                 Audit::log('watchdog.toggle', $u, $en ? 'enabled' : 'disabled');
                 return ['enabled' => $en];
             }],
+
+            /* ---------------- events & alerts ---------------- */
+            'GET events' => ['perm' => 'dashboard', 'fn' => function () use ($q) {
+                $query = $q();
+                $filters = array_filter([
+                    'status' => $query->has('status') ? $query->str('status', 1, 24) : null,
+                    'severity' => $query->has('severity') ? $query->str('severity', 1, 16) : null,
+                    'type' => $query->has('type') ? $query->str('type', 1, 64) : null,
+                ]);
+                $limit = $query->int('limit', 1, 200, 'Limit', 50);
+                $offset = $query->int('offset', 0, PHP_INT_MAX, 'Offset', 0);
+                return Events::list($filters, $limit, $offset) + ['summary' => Events::summary()];
+            }],
+            'GET events/summary' => ['perm' => 'dashboard', 'fn' => fn() => [
+                'summary' => Events::summary(),
+            ]],
+            'POST events/ack' => ['perm' => 'server.control', 'fn' => function (array $u) use ($in) {
+                $id = $in()->int('id', 1, PHP_INT_MAX, 'Olay ID');
+                $ok = Events::acknowledge($id, $u);
+                if (!$ok) {
+                    throw ApiError::notFound('Olay bulunamadı veya onaylanamaz durumda.');
+                }
+                return ['acknowledged' => true, 'id' => $id];
+            }],
+            'POST events/resolve' => ['perm' => 'server.control', 'fn' => function (array $u) use ($in) {
+                $i = $in();
+                $id = $i->int('id', 1, PHP_INT_MAX, 'Olay ID');
+                $note = $i->has('note') ? $i->str('note', 0, 500) : null;
+                $ok = Events::resolve($id, $u, $note);
+                if (!$ok) {
+                    throw ApiError::notFound('Olay bulunamadı veya zaten çözülmüş.');
+                }
+                return ['resolved' => true, 'id' => $id];
+            }],
+            'GET events/channels' => ['perm' => 'server.control', 'fn' => fn() => [
+                'channels' => Events::listChannels(),
+            ]],
         ];
     }
 

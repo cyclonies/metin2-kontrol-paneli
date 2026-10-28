@@ -278,6 +278,31 @@ final class Db
                  VALUES ('watchdog', 'watchdog', 1, 60, 0, UNIX_TIMESTAMP(), UNIX_TIMESTAMP())
                  ON DUPLICATE KEY UPDATE updated_at = UNIX_TIMESTAMP()",
             ],
+            4 => [
+                "CREATE TABLE IF NOT EXISTS events (
+                    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                    type VARCHAR(64) NOT NULL,
+                    severity ENUM('info','warning','critical') NOT NULL DEFAULT 'info',
+                    source VARCHAR(128) NOT NULL,
+                    message TEXT NOT NULL,
+                    threshold_val VARCHAR(64) NULL,
+                    current_val VARCHAR(64) NULL,
+                    first_seen_at BIGINT NOT NULL,
+                    last_seen_at BIGINT NOT NULL,
+                    repeat_count INT UNSIGNED NOT NULL DEFAULT 1,
+                    status ENUM('open','acknowledged','resolved') NOT NULL DEFAULT 'open',
+                    resolved_at BIGINT NULL,
+                    meta JSON NULL,
+                    created_at BIGINT NOT NULL,
+                    updated_at BIGINT NOT NULL,
+                    KEY idx_events_status_sev (status, severity),
+                    KEY idx_events_type_source (type, source),
+                    KEY idx_events_last_seen (last_seen_at)
+                ) $o",
+                "INSERT INTO scheduled_tasks (name, handler, active, interval_sec, next_run_at, created_at, updated_at)
+                 VALUES ('server_metrics', 'server_metrics', 1, 60, 0, UNIX_TIMESTAMP(), UNIX_TIMESTAMP())
+                 ON DUPLICATE KEY UPDATE updated_at = UNIX_TIMESTAMP()",
+            ],
         ];
     }
 

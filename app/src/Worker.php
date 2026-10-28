@@ -158,6 +158,7 @@ final class Worker
 
         return match ($handler) {
             'watchdog' => self::watchdogTask(),
+            'server_metrics' => self::serverMetricsTask(),
             default => throw new \InvalidArgumentException("Bilinmeyen görev işleyicisi: {$handler}"),
         };
     }
@@ -181,6 +182,41 @@ final class Worker
         $ssh = Ssh::connect(null, null, $systemActor);
 
         return Operations::watchdogTick($ssh, $systemActor);
+    }
+
+    /**
+     * Canlı sunucu metriklerini toplayıp cache'e yazar ve alarm eşiklerini inceler.
+     */
+    public static function serverMetricsTask(): array
+    {
+        $server = Servers::get();
+        if (empty($server['host'])) {
+            return ['ok' => false, 'message' => 'Sunucu yapılandırılmadı.'];
+        }
+
+        $systemActor = ['id' => null, 'username' => 'system:worker', 'role' => 'admin'];
+        try {
+            $ssh = Ssh::connect(null, null, $systemActor);
+            $status = Status::collect($ssh);
+            $events = Events::evaluateMetrics($status, $systemActor);
+            Events::resolveOpen(Events::TYPE_SSH_UNREACHABLE, 'server:ssh', 'SSH bağlantısı başarılı');
+            return [
+                'ok' => true,
+                'checked_at' => $status['checked_at'],
+                'events_generated' => count($events),
+                'summary' => $status['summary'],
+            ];
+        } catch (Throwable $e) {
+            Events::record(
+                Events::TYPE_SSH_UNREACHABLE,
+                Events::SEV_CRITICAL,
+                'server:ssh',
+                'Sunucuya SSH ile bağlanılamadı: ' . self::maskSecrets($e->getMessage()),
+                'connected',
+                'disconnected'
+            );
+            throw $e;
+        }
     }
 
     /**

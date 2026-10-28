@@ -4589,10 +4589,13 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (tog) tog.checked = !!r.enabled;
         const box = $('#watchdog-live-status');
         if (box) {
+          const w = r.worker || {};
+          const wStatusText = w.is_healthy ? '<span class="badge badge--success">Çalışıyor</span>' : '<span class="badge badge--warn">Gecikmiş / Bekleniyor</span>';
           box.innerHTML = `
             <div class="result ${r.enabled ? 'result--success' : 'result--warn'}">
               <strong>Watchdog Durumu: ${r.enabled ? 'AKTİF (Self-Healing Devrede)' : 'DEVRE DIŞI'}</strong>
               <p class="sm mt-1">${r.restarted && r.restarted.length ? `Son kurtarılan servisler: ${r.restarted.join(', ')}` : 'Şu ana kadar beklenmedik çökme veya durma tespit edilmedi.'}</p>
+              <div class="sm text-muted mt-2">Arka Plan Çalışanı (Worker): ${wStatusText} ${w.seconds_ago !== null && w.seconds_ago !== undefined ? `(${w.seconds_ago} sn önce)` : ''}</div>
             </div>
           `;
         }

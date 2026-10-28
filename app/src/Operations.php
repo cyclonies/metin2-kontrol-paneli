@@ -759,9 +759,9 @@ final class Operations
     /** Detailed per-core memory and performance inspection. */
     public static function performanceStats(Ssh $ssh): array
     {
-        $st = Status::collect($ssh);
-        $services = $st['services'];
-        $metrics = $st['metrics'];
+        $st = Status::cached($ssh);
+        $services = $st['services'] ?? [];
+        $metrics = $st['metrics'] ?? [];
 
         $coresPerf = [];
         $totalCoreMem = 0;
@@ -783,17 +783,23 @@ final class Operations
 
         return [
             'system' => $metrics['system'] ?? 'FreeBSD',
-            'cpu_pct' => $metrics['cpu_pct'],
-            'ncpu' => $metrics['ncpu'],
-            'load' => $metrics['load'],
-            'mem_total' => $metrics['mem_total'],
-            'mem_used' => $metrics['mem_used'],
-            'disk' => $metrics['disk'],
-            'uptime_sec' => $metrics['uptime_sec'],
-            'connections' => $metrics['connections'],
+            'cpu_pct' => $metrics['cpu_pct'] ?? null,
+            'ncpu' => $metrics['ncpu'] ?? null,
+            'load' => $metrics['load'] ?? null,
+            'mem_total' => $metrics['mem_total'] ?? null,
+            'mem_used' => $metrics['mem_used'] ?? null,
+            'disk' => $metrics['disk'] ?? null,
+            'swap' => $metrics['swap'] ?? null,
+            'network' => $metrics['network'] ?? [],
+            'uptime_sec' => $metrics['uptime_sec'] ?? null,
+            'connections' => $metrics['connections'] ?? null,
             'cores' => $coresPerf,
             'total_core_mem_mb' => round($totalCoreMem, 1),
-            'checked_at' => time(),
+            'checked_at' => $st['checked_at'] ?? time(),
+            'stale' => $st['stale'] ?? false,
+            'stale_reason' => $st['stale_reason'] ?? null,
+            'age_seconds' => $st['age_seconds'] ?? 0,
+            'events_summary' => Events::summary(),
         ];
     }
 
