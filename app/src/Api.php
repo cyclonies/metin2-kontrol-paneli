@@ -501,6 +501,26 @@ final class Api
                 $path = Logs::path($ssh->server, $i->str('service', 1, 128, 'Servis'), $file);
                 return Logs::read($ssh, $path, $i->has('offset') && $i->raw('offset') !== '' ? $i->int('offset', 0) : null, $file);
             }],
+            'GET logs/sources' => ['perm' => 'logs.read', 'fn' => fn() => Logs::sources()],
+            'GET logs/local' => ['perm' => 'logs.read', 'fn' => function () use ($q) {
+                $i = $q();
+                $source = $i->enum('source', ['php_error', 'security', 'worker'], 'Log kaynağı');
+                $offset = $i->has('offset') && $i->raw('offset') !== '' ? $i->int('offset', 0) : null;
+                $res = Logs::readLocal($source, $offset);
+                if ($i->has('level') || $i->has('search')) {
+                    $res['lines'] = Logs::filterLines($res['lines'], [
+                        'level' => $i->optStr('level', 1, 20),
+                        'search' => $i->optStr('search', 1, 100),
+                    ]);
+                }
+                return $res;
+            }],
+            'POST logs/diagnose' => ['perm' => 'logs.read', 'fn' => function () use ($in) {
+                $i = $in();
+                $rawLog = $i->str('log', 1, 50000, 'Log metni');
+                $ctx = $i->raw('context', []);
+                return ['diagnosis' => Ai::diagnoseLog($rawLog, is_array($ctx) ? $ctx : [])];
+            }],
             'POST logs/clear' => ['perm' => 'logs.clear', 'fn' => function (array $u) use ($in) {
                 $i = $in();
                 $ssh = Ssh::connect(null, null, $u);
@@ -783,6 +803,11 @@ final class Api
             'POST ops/crashes/ai' => ['perm' => 'logs.read', 'fn' => function (array $u) use ($in) {
                 $i = $in();
                 return ['ai' => Ai::analyzeError($i->str('type', 1, 50, 'Hata türü'), $i->str('log', 1, 50000, 'Log içeriği'), $i->raw('extra', []))];
+            }],
+            'POST ops/crash/diagnose' => ['perm' => 'logs.read', 'fn' => function (array $u) use ($in) {
+                $ssh = Ssh::connect(null, null, $u);
+                $file = $in()->str('file', 1, 500, 'Core dosyası');
+                return Operations::crashAiDiagnose($ssh, $file, $u);
             }],
             'POST ops/quest/compile' => ['perm' => 'files.write', 'fn' => fn(array $u) => Operations::questCompile(Ssh::connect(null, null, $u), $in()->str('file', 1, 250, 'Quest dosyası'), $u)],
             'GET ops/quest/list' => ['perm' => 'files.read', 'fn' => fn() => Operations::questList(Ssh::connect())],

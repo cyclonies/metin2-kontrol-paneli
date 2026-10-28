@@ -212,6 +212,20 @@ final class Operations
         ];
     }
 
+    /**
+     * Runs GDB backtrace analysis and triggers structured AI crash diagnosis.
+     */
+    public static function crashAiDiagnose(Ssh $ssh, string $coreFile, array $actor): array
+    {
+        $analysis = self::crashAnalyze($ssh, $coreFile);
+        $diagnosis = Ai::diagnoseCrash($analysis);
+        Audit::log('crash.ai_diagnose', $actor, $coreFile);
+        return [
+            'analysis' => $analysis,
+            'diagnosis' => $diagnosis,
+        ];
+    }
+
     /** Deletes a core dump file after inspection to save disk space. */
     public static function crashDelete(Ssh $ssh, string $coreFile, array $actor): void
     {
