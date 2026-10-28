@@ -90,7 +90,7 @@ composer install --prefer-dist --no-dev --optimize-autoloader
 
 ### Adım 4: Kurulum Sihirbazını Tamamlayın
 Tarayıcınızdan panele gidin:
-👉 `http://localhost/kurulum.turkmmo` veya `http://localhost:8080/kurulum.turkmmo`
+👉 `http://localhost/kurulum` veya `http://localhost:8080/kurulum` (veya `http://localhost/install.php`)
 
 1. **Gereksinimler:** Ortamınızın PHP eklentileri taranır.
 2. **Veritabanı:** MySQL bilgilerinizi girin; panel tabloları otomatik oluşturur.
