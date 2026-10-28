@@ -131,7 +131,80 @@ location ~ ^/(app|storage|vendor)/ {
 </configuration>
 ```
 
-## 12. Sorun giderme
+## 12. Arka Plan Çalışanı (Worker)
+
+Panel; otomatik sunucu kurtarma (Watchdog), planlı yedekler ve raporlar için panelden bağımsız bir arka plan çalışanı (`app/bin/worker.php`) sunar.
+
+Worker, MySQL seviyesinde `GET_LOCK()` mekanizması ile tekil çalışır ve çakışmaları engeller. Görev çıktılarındaki hassas parolaları ve tokenları otomatik maskeler.
+
+### A. Linux / FreeBSD Crontab ile Çalıştırma
+Her dakika çalışacak şekilde sistem crontab'ına ekleyin:
+```bash
+crontab -e
+```
+Satırı ekleyin (yolları sunucunuza göre uyarlayın):
+```cron
+* * * * * /usr/bin/php /var/www/html/app/bin/worker.php >/dev/null 2>&1
+```
+
+### B. Linux Systemd Service & Timer (Önerilen Modern Yöntem)
+`/etc/systemd/system/m2panel-worker.service`:
+```ini
+[Unit]
+Description=Metin2 Kontrol Paneli Worker
+After=network.target mariadb.service
+
+[Service]
+Type=oneshot
+User=www-data
+WorkingDirectory=/var/www/html
+ExecStart=/usr/bin/php /var/www/html/app/bin/worker.php
+```
+
+`/etc/systemd/system/m2panel-worker.timer`:
+```ini
+[Unit]
+Description=Metin2 Kontrol Paneli Worker Timer
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target
+```
+Etkinleştirin ve başlatın:
+```bash
+systemctl daemon-reload
+systemctl enable --now m2panel-worker.timer
+```
+
+### C. Docker ile Çalıştırma
+`docker-compose.yml` içinde hazır bulunan `worker` servisi ile birlikte başlatın:
+```bash
+docker compose up -d
+```
+Worker loglarını izlemek için:
+```bash
+docker compose logs -f worker
+```
+
+### D. Windows / Laragon Görev Zamanlayıcı (Task Scheduler)
+1. **Başlat** menüsünden **Görev Zamanlayıcı**'yı (Task Scheduler) açın.
+2. Sağ menüden **Görev Oluştur...**'a tıklayın.
+3. **Genel:** Ad: `Metin2PanelWorker`, "En yüksek ayrıcalıklarla çalıştır"ı işaretleyin.
+4. **Tetikleyiciler:** "Yeni..." -> Görevi Başlat: "Zamanlamaya Göre", Gelişmiş Ayarlar -> "Görevi şu sıklıkla yinele": **1 dakika**, Süre: **Süresiz**.
+5. **Eylemler:** "Yeni..." -> Eylem: "Program başlat":
+   - **Program/komut dosyası:** `C:\laragon\bin\php\php-8.x.x\php.exe`
+   - **Bağımsız değişkenler:** `app\bin\worker.php`
+   - **Başlangıç yeri:** `C:\laragon\www\ftp` (Panel klasörünüz)
+6. Kaydedin. İsteğe bağlı olarak komut isteminde test etmek için:
+```cmd
+php app/bin/worker.php -v
+```
+
+## 13. Sorun giderme
 
 - Hata ayrıntıları: `storage/logs/php-error.log`
 - “Sunucunun SSH kimliği değişmiş”: Sunucuyu yeniden kurduysanız Ayarlar → Bağlantı → “Bağlantıyı test et” ile yeni kimliği onaylayın. Kurmadıysanız onaylamayın.

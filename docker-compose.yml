@@ -11,6 +11,19 @@ services:
       db:
         condition: service_healthy
 
+  worker:
+    build: .
+    container_name: panel_worker
+    restart: unless-stopped
+    volumes:
+      - ./:/var/www/html
+    entrypoint: ["/bin/sh", "-c", "while true; do php /var/www/html/app/bin/worker.php; sleep 60; done"]
+    depends_on:
+      db:
+        condition: service_healthy
+      web:
+        condition: service_started
+
   db:
     image: mariadb:10.11
     container_name: panel_db

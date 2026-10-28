@@ -787,7 +787,16 @@ final class Api
             'POST ops/backups/restore' => ['perm' => 'settings.manage', 'fn' => fn(array $u) => Operations::backupRestore(Ssh::connect(null, null, $u), $in()->str('path', 1, 500, 'Yedek yolu'), $u)],
             'POST ops/diff' => ['perm' => 'files.read', 'fn' => fn(array $u) => Operations::fileDiff(Ssh::connect(), $in()->str('file1', 1, 500, 'Dosya 1'), $in()->optStr('file2', 0, 500), $u)],
             'GET ops/perf' => ['perm' => 'dashboard', 'fn' => fn() => Operations::performanceStats(Ssh::connect())],
-            'GET ops/watchdog' => ['perm' => 'server.control', 'fn' => fn(array $u) => Operations::watchdogStatus(Ssh::connect(null, null, $u))],
+            'GET ops/watchdog' => ['perm' => 'server.control', 'fn' => function (array $u) {
+                $res = Operations::watchdogStatus(Ssh::connect(null, null, $u));
+                $res['worker'] = Worker::health();
+                return $res;
+            }],
+            'GET ops/worker' => ['perm' => 'server.control', 'fn' => fn() => [
+                'health' => Worker::health(),
+                'tasks' => Db::configured() ? Db::all('SELECT id, name, active, interval_sec, last_run_at, last_status, last_error, error_count, next_run_at FROM scheduled_tasks ORDER BY id ASC') : [],
+                'recent_runs' => Db::configured() ? Db::all('SELECT id, task_name, started_at, finished_at, status, duration_ms, LEFT(output, 200) as summary FROM task_runs ORDER BY id DESC LIMIT 20') : [],
+            ]],
             'POST ops/watchdog/tick' => ['perm' => 'server.control', 'fn' => fn(array $u) => Operations::watchdogTick(Ssh::connect(null, null, $u), $u)],
             'POST ops/watchdog/toggle' => ['perm' => 'server.control', 'fn' => function (array $u) use ($in) {
                 $en = $in()->bool('enabled');

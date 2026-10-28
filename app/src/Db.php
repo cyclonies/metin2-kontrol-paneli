@@ -245,6 +245,39 @@ final class Db
                     KEY idx_update_history_created (created_at)
                 ) $o",
             ],
+            3 => [
+                "CREATE TABLE IF NOT EXISTS scheduled_tasks (
+                    id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                    name VARCHAR(64) NOT NULL,
+                    handler VARCHAR(64) NOT NULL,
+                    active TINYINT(1) NOT NULL DEFAULT 1,
+                    interval_sec INT UNSIGNED NOT NULL DEFAULT 60,
+                    last_run_at BIGINT NULL,
+                    last_status ENUM('success','failed','timeout','skipped') NULL,
+                    last_error TEXT NULL,
+                    error_count INT UNSIGNED NOT NULL DEFAULT 0,
+                    next_run_at BIGINT NOT NULL DEFAULT 0,
+                    created_at BIGINT NOT NULL,
+                    updated_at BIGINT NOT NULL,
+                    UNIQUE KEY uq_scheduled_name (name),
+                    KEY idx_scheduled_next (active, next_run_at)
+                ) $o",
+                "CREATE TABLE IF NOT EXISTS task_runs (
+                    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                    task_id INT UNSIGNED NOT NULL,
+                    task_name VARCHAR(64) NOT NULL,
+                    started_at BIGINT NOT NULL,
+                    finished_at BIGINT NOT NULL,
+                    status ENUM('success','failed','timeout','skipped') NOT NULL,
+                    output MEDIUMTEXT NULL,
+                    duration_ms INT UNSIGNED NOT NULL DEFAULT 0,
+                    KEY idx_task_runs_task (task_id, started_at),
+                    KEY idx_task_runs_started (started_at)
+                ) $o",
+                "INSERT INTO scheduled_tasks (name, handler, active, interval_sec, next_run_at, created_at, updated_at)
+                 VALUES ('watchdog', 'watchdog', 1, 60, 0, UNIX_TIMESTAMP(), UNIX_TIMESTAMP())
+                 ON DUPLICATE KEY UPDATE updated_at = UNIX_TIMESTAMP()",
+            ],
         ];
     }
 
