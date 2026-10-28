@@ -924,6 +924,233 @@ final class Api
             'GET events/channels' => ['perm' => 'server.control', 'fn' => fn() => [
                 'channels' => Events::listChannels(),
             ]],
+
+            /* ---------------- K1: Protection & Monitoring ---------------- */
+            'GET protection/summary' => ['perm' => 'protection.view', 'fn' => function (array $u) {
+                $srv = Servers::current();
+                return Protection::summary('default', (int) $srv['id']);
+            }],
+            'GET protection/paths' => ['perm' => 'protection.view', 'fn' => function (array $u) {
+                $srv = Servers::current();
+                return ['paths' => Protection::listPaths('default', (int) $srv['id'])];
+            }],
+            'POST protection/paths/add' => ['perm' => 'protection.manage', 'fn' => function (array $u) use ($in) {
+                $i = $in();
+                $srv = Servers::current();
+                $p = Protection::registerPath(
+                    'default',
+                    (int) $srv['id'],
+                    $i->str('path', 2, 500, 'Yol'),
+                    $i->enum('path_type', ['file', 'directory'], 'Yol türü'),
+                    $i->bool('is_recursive'),
+                    $i->optStr('description', 0, 255) ?? ''
+                );
+                Audit::log('protection.path_add', $u, $p['path']);
+                return ['path' => $p];
+            }],
+            'POST protection/paths/delete' => ['perm' => 'protection.manage', 'fn' => function (array $u) use ($in) {
+                $srv = Servers::current();
+                $id = $in()->int('id', 1, PHP_INT_MAX, 'ID');
+                $ok = Protection::removePath('default', (int) $srv['id'], $id);
+                Audit::log('protection.path_delete', $u, (string) $id);
+                return ['deleted' => $ok];
+            }],
+            'GET protection/findings' => ['perm' => 'protection.view', 'fn' => function (array $u) use ($q) {
+                $query = $q();
+                $srv = Servers::current();
+                $filters = array_filter([
+                    'category' => $query->optStr('category', 1, 64),
+                    'severity' => $query->optStr('severity', 1, 32),
+                    'status' => $query->optStr('status', 1, 32),
+                ]);
+                if ($query->has('is_game_default')) {
+                    $filters['is_game_default'] = $query->bool('is_game_default');
+                }
+                if ($query->has('risk_accepted')) {
+                    $filters['risk_accepted'] = $query->bool('risk_accepted');
+                }
+                return ['findings' => Protection::listFindings('default', (int) $srv['id'], $filters)];
+            }],
+            'GET protection/finding' => ['perm' => 'protection.view', 'fn' => function (array $u) use ($q) {
+                $srv = Servers::current();
+                $findingId = $q()->str('finding_id', 5, 128, 'Bulgu ID');
+                $f = Protection::getFinding('default', (int) $srv['id'], $findingId);
+                if (!$f) {
+                    throw ApiError::notFound('Bulgu bulunamadı.');
+                }
+                return ['finding' => $f];
+            }],
+            'POST protection/findings/accept-risk' => ['perm' => 'protection.manage', 'fn' => function (array $u) use ($in) {
+                $i = $in();
+                $srv = Servers::current();
+                $findingId = $i->str('finding_id', 5, 128, 'Bulgu ID');
+                $reason = $i->str('reason', 5, 2000, 'Risk kabul gerekçesi');
+                $isGameDefault = $i->bool('is_game_default');
+                return Protection::acceptRisk('default', (int) $srv['id'], $findingId, $u['display_name'], $reason, $isGameDefault);
+            }],
+            'POST protection/findings/resolve' => ['perm' => 'protection.manage', 'fn' => function (array $u) use ($in) {
+                $i = $in();
+                $srv = Servers::current();
+                $findingId = $i->str('finding_id', 5, 128, 'Bulgu ID');
+                $note = $i->optStr('note', 0, 1000) ?? '';
+                return Protection::resolveFinding('default', (int) $srv['id'], $findingId, $u['display_name'], $note);
+            }],
+            'POST protection/exec-readonly' => ['perm' => 'protection.view', 'fn' => function (array $u) use ($in) {
+                $i = $in();
+                $srv = Servers::current();
+                $cmdKey = $i->str('command_key', 1, 64, 'Komut anahtarı');
+                $args = (array) ($i->has('args') ? $i->any('args', 4096) : []);
+                return Protection::executeReadOnly(Ssh::connect(null, null, $u), 'default', (int) $srv['id'], $cmdKey, $args, $u);
+            }],
+
+            /* ---------------- K2 integrity routes ---------------- */
+            'GET integrity/baselines' => ['perm' => 'protection.view', 'fn' => function (array $u) {
+                $srv = Servers::current();
+                return ['baselines' => Protection::listBaselines('default', (int) $srv['id'])];
+            }],
+            'POST integrity/baselines/create' => ['perm' => 'protection.manage', 'fn' => function (array $u) use ($in) {
+                $i = $in();
+                $srv = Servers::current();
+                $path = $i->str('path', 2, 500, 'Dosya yolu');
+                $sha256 = $i->str('sha256', 64, 64, 'SHA-256');
+                $size = $i->int('size', 0, PHP_INT_MAX, 'Boyut');
+                $fileType = $i->optStr('file_type', 1, 64) ?? 'regular';
+                $perms = $i->optStr('permissions', 1, 10);
+                return ['baseline' => Protection::createBaseline('default', (int) $srv['id'], $path, $sha256, $size, $fileType, $perms, $u['display_name'])];
+            }],
+            'POST integrity/baselines/approve' => ['perm' => 'protection.manage', 'fn' => function (array $u) use ($in) {
+                $i = $in();
+                $srv = Servers::current();
+                $id = $i->int('id', 1, PHP_INT_MAX, 'Baseline ID');
+                return Protection::approveBaseline('default', (int) $srv['id'], $id, $u['display_name']);
+            }],
+            'POST integrity/verify' => ['perm' => 'protection.view', 'fn' => function (array $u) use ($in) {
+                $i = $in();
+                $srv = Servers::current();
+                $path = $i->str('path', 2, 500, 'Dosya yolu');
+                return Protection::verifyIntegrity(Ssh::connect(null, null, $u), 'default', (int) $srv['id'], $path, $u);
+            }],
+            'GET integrity/exceptions' => ['perm' => 'protection.view', 'fn' => function (array $u) {
+                $srv = Servers::current();
+                return ['exceptions' => Protection::listExceptions('default', (int) $srv['id'])];
+            }],
+            'POST integrity/exceptions/add' => ['perm' => 'protection.manage', 'fn' => function (array $u) use ($in) {
+                $i = $in();
+                $srv = Servers::current();
+                $path = $i->str('path', 2, 500, 'Dosya yolu');
+                $reason = $i->str('reason', 3, 500, 'Gerekçe');
+                $isDynamic = $i->bool('is_game_dynamic');
+                return ['exception' => Protection::addException('default', (int) $srv['id'], $path, $reason, $u['display_name'], $isDynamic)];
+            }],
+            'POST integrity/exceptions/delete' => ['perm' => 'protection.manage', 'fn' => function (array $u) use ($in) {
+                $i = $in();
+                $srv = Servers::current();
+                $id = $i->int('id', 1, PHP_INT_MAX, 'ID');
+                return ['deleted' => Protection::removeException('default', (int) $srv['id'], $id)];
+            }],
+
+            /* ---------------- K3 audits routes ---------------- */
+            'POST protection/audit/permissions' => ['perm' => 'protection.view', 'fn' => function (array $u) {
+                $srv = Servers::current();
+                return Protection::auditPermissions(Ssh::connect(null, null, $u), 'default', (int) $srv['id'], $u);
+            }],
+            'POST protection/audit/ports' => ['perm' => 'protection.view', 'fn' => function (array $u) {
+                $srv = Servers::current();
+                return Protection::auditListeningPorts(Ssh::connect(null, null, $u), 'default', (int) $srv['id'], $u);
+            }],
+            'POST protection/audit/secrets' => ['perm' => 'protection.view', 'fn' => function (array $u) use ($in) {
+                $srv = Servers::current();
+                $webRoot = $in()->str('webroot', 2, 500, 'Web kök dizini');
+                return Protection::auditWebSecrets(Ssh::connect(null, null, $u), 'default', (int) $srv['id'], $webRoot, $u);
+            }],
+
+            /* ---------------- K4 suspicious traces route ---------------- */
+            'POST protection/scan/suspicious-traces' => ['perm' => 'protection.view', 'fn' => function (array $u) use ($in) {
+                $srv = Servers::current();
+                $i = $in();
+                $options = [
+                    'scan_cron' => $i->bool('scan_cron'),
+                    'scan_ssh_keys' => $i->bool('scan_ssh_keys'),
+                    'scan_processes' => $i->bool('scan_processes'),
+                    'scan_webshell' => $i->bool('scan_webshell'),
+                    'web_path' => $i->optStr('web_path', 2, 500),
+                ];
+                return Protection::scanSuspiciousTraces(Ssh::connect(null, null, $u), 'default', (int) $srv['id'], $options, $u);
+            }],
+
+            /* ---------------- K5 versioning and rollback routes ---------------- */
+            'GET integrity/versions' => ['perm' => 'protection.view', 'fn' => function (array $u) use ($q) {
+                $srv = Servers::current();
+                $path = $q()->str('path', 2, 500, 'Dosya yolu');
+                return ['versions' => Protection::listFileVersions('default', (int) $srv['id'], $path)];
+            }],
+            'POST integrity/versions/create' => ['perm' => 'protection.manage', 'fn' => function (array $u) use ($in) {
+                $i = $in();
+                $srv = Servers::current();
+                $path = $i->str('path', 2, 500, 'Dosya yolu');
+                $desc = $i->optStr('description', 0, 255) ?? '';
+                return ['version' => Protection::createFileVersion(Ssh::connect(null, null, $u), 'default', (int) $srv['id'], $path, $u['display_name'], $desc)];
+            }],
+            'POST integrity/rollback/preview' => ['perm' => 'protection.manage', 'fn' => function (array $u) use ($in) {
+                $i = $in();
+                $srv = Servers::current();
+                $vId = $i->int('version_id', 1, PHP_INT_MAX, 'Sürüm ID');
+                return Protection::previewRollback(Ssh::connect(null, null, $u), 'default', (int) $srv['id'], $vId, $u);
+            }],
+            'POST integrity/rollback/execute' => ['perm' => 'protection.manage', 'fn' => function (array $u) use ($in) {
+                $i = $in();
+                self::confirmIdentity($u, $i);
+                $srv = Servers::current();
+                $vId = $i->int('version_id', 1, PHP_INT_MAX, 'Sürüm ID');
+                return Protection::executeRollback(Ssh::connect(null, null, $u), 'default', (int) $srv['id'], $vId, $u);
+            }],
+
+            /* ---------------- K6 encrypted export and drill routes ---------------- */
+            'POST protection/backup/export' => ['perm' => 'protection.manage', 'fn' => function (array $u) use ($in) {
+                $i = $in();
+                self::confirmIdentity($u, $i);
+                $srv = Servers::current();
+                $passphrase = $i->str('passphrase', 8, 128, 'Şifreleme parolası');
+                return Protection::exportEncryptedBackup('default', (int) $srv['id'], $passphrase, $u);
+            }],
+            'POST protection/backup/drill' => ['perm' => 'protection.manage', 'fn' => function (array $u) use ($in) {
+                $i = $in();
+                $package = $i->str('package', 10, 10000000, 'Şifreli yedek paketi');
+                $passphrase = $i->str('passphrase', 8, 128, 'Şifreleme parolası');
+                return Protection::simulateRecoveryDrill($package, $passphrase, $u);
+            }],
+
+            /* ---------------- K7 score, reporting and terminal warning routes ---------------- */
+            'GET protection/score' => ['perm' => 'protection.view', 'fn' => function (array $u) {
+                $srv = Servers::current();
+                return Protection::computeProtectionScore('default', (int) $srv['id']);
+            }],
+            'GET protection/report' => ['perm' => 'protection.view', 'fn' => function (array $u) use ($q) {
+                $srv = Servers::current();
+                $fmt = $q()->optStr('format', 1, 10) ?? 'json';
+                $fmt = in_array(strtolower($fmt), ['csv', 'json'], true) ? strtolower($fmt) : 'json';
+                $report = Protection::exportProtectionReport('default', (int) $srv['id'], $fmt);
+                if ($fmt === 'csv') {
+                    header('Content-Type: text/csv; charset=UTF-8');
+                    header('Content-Disposition: attachment; filename="protection-report-' . date('Ymd-His') . '.csv"');
+                    echo $report;
+                    exit;
+                }
+                return ['report' => $report];
+            }],
+            'POST terminal/check-warning' => ['perm' => 'terminal', 'fn' => function (array $u) use ($in) {
+                $cmd = $in()->str('command', 1, 4096, 'Komut');
+                return ['warning' => Protection::checkTerminalCommandWarning($cmd)];
+            }],
+            'POST terminal/warning-decision' => ['perm' => 'terminal', 'fn' => function (array $u) use ($in) {
+                $i = $in();
+                $srv = Servers::current();
+                $cmd = $i->str('command', 1, 4096, 'Komut');
+                $decision = $i->enum('decision', ['confirmed', 'cancelled'], 'Karar');
+                $reason = $i->optStr('reason', 0, 500) ?? '';
+                Protection::logTerminalWarningDecision('default', (int) $srv['id'], $cmd, $decision, $reason, $u);
+                return ['ok' => true];
+            }],
         ];
     }
 

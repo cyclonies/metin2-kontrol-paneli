@@ -16,10 +16,12 @@ foreach (['', '/tmp', '/logs', '/cache', '/sessions', '/avatars', '/backups'] as
 
 // Provide lightweight fallback when running without vendor-installed PHPUnit
 if (!class_exists(\PHPUnit\Framework\TestCase::class)) {
-    // Dynamic class alias or definition
     eval('
         namespace PHPUnit\Framework;
         class AssertionFailedError extends \RuntimeException {}
+        class SkippedTestError extends \RuntimeException {}
+        class BlockedTestError extends \RuntimeException {}
+
         abstract class TestCase {
             private ?string $expectedException = null;
             public function expectException(string $exception): void {
@@ -27,6 +29,27 @@ if (!class_exists(\PHPUnit\Framework\TestCase::class)) {
             }
             public function getExpectedException(): ?string {
                 return $this->expectedException;
+            }
+            public static function markTestSkipped(string $message = ""): void {
+                throw new SkippedTestError($message ?: "Test skipped / Atlandı");
+            }
+            public static function markTestBlocked(string $message = ""): void {
+                throw new BlockedTestError($message ?: "Test blocked / Engellendi");
+            }
+            public static function requireExtension(string $ext): void {
+                if (!extension_loaded($ext)) {
+                    self::markTestSkipped("Gerekli PHP eklentisi eksik: " . $ext);
+                }
+            }
+            public static function requireClass(string $className): void {
+                if (!class_exists($className)) {
+                    self::markTestSkipped("Gerekli sınıf bulunamadı: " . $className);
+                }
+            }
+            public static function requireEnvironment(string $key, string $desc = ""): void {
+                if (empty(getenv($key))) {
+                    self::markTestSkipped("Gerekli ortam değişkeni eksik: " . $key . ($desc ? " (" . $desc . ")" : ""));
+                }
             }
             public static function assertTrue(mixed $condition, string $message = ""): void {
                 if ($condition !== true) throw new AssertionFailedError($message ?: "Expected true");
@@ -45,6 +68,12 @@ if (!class_exists(\PHPUnit\Framework\TestCase::class)) {
             }
             public static function assertNotEmpty(mixed $actual, string $message = ""): void {
                 if (empty($actual)) throw new AssertionFailedError($message ?: "Value is empty");
+            }
+            public static function assertEmpty(mixed $actual, string $message = ""): void {
+                if (!empty($actual)) throw new AssertionFailedError($message ?: "Value is not empty");
+            }
+            public static function assertContains(mixed $needle, array $haystack, string $message = ""): void {
+                if (!in_array($needle, $haystack, true)) throw new AssertionFailedError($message ?: "Array does not contain expected element");
             }
             public static function assertCount(int $expectedCount, \Countable|array $haystack, string $message = ""): void {
                 if (count($haystack) !== $expectedCount) throw new AssertionFailedError($message ?: "Failed count assertion");
@@ -69,6 +98,18 @@ if (!class_exists(\PHPUnit\Framework\TestCase::class)) {
             }
             public static function assertNull(mixed $actual, string $message = ""): void {
                 if ($actual !== null) throw new AssertionFailedError($message ?: "Value is not null");
+            }
+            public static function assertGreaterThan(int|float $expected, int|float $actual, string $message = ""): void {
+                if (!($actual > $expected)) throw new AssertionFailedError($message ?: "Failed asserting that $actual is greater than $expected");
+            }
+            public static function assertGreaterThanOrEqual(int|float $expected, int|float $actual, string $message = ""): void {
+                if (!($actual >= $expected)) throw new AssertionFailedError($message ?: "Failed asserting that $actual is greater than or equal to $expected");
+            }
+            public static function assertIsArray(mixed $actual, string $message = ""): void {
+                if (!is_array($actual)) throw new AssertionFailedError($message ?: "Failed asserting that value is an array");
+            }
+            public static function assertIsString(mixed $actual, string $message = ""): void {
+                if (!is_string($actual)) throw new AssertionFailedError($message ?: "Failed asserting that value is a string");
             }
         }
     ');

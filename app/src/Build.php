@@ -873,8 +873,8 @@ SH;
 
     /**
      * Installs a built binary over every real file the services of that kind run. The old file is
-     * kept as <name>.bak-<date>, the new one gets mode 755 (like the usual start scripts do), the
-     * swap is atomic (running processes keep the old copy until restart) and the result is
+     * kept as <name>.bak-<date>, the new one gets mode 777 (Metin2 default, or 755 if deploy_safe_perms is active),
+     * the swap is atomic (running processes keep the old copy until restart) and the result is
      * verified with md5.
      */
     public static function deploy(Ssh $ssh, string $artifact, string $kind, array $actor): array
@@ -894,33 +894,8 @@ SH;
         if (!$found['targets']) {
             throw new ApiError('Hedef bulunamadı: ' . $kind . ' servislerinin klasöründe çalıştırılabilir dosya yok (' . implode(', ', $found['missing']) . ').', 409, 'deploy_no_target');
         }
-        $a = Ssh::q($artifact);
-        $script = "sum() { md5 -q \"\$1\" 2>/dev/null || md5sum \"\$1\" 2>/dev/null | cut -d' ' -f1; }\n"
-            . "[ -f $a ] || { echo '@@ERR Derlenen dosya bulunamadı'; exit 1; }\n"
-            . "file -b $a | grep -q ELF || { echo '@@ERR Seçilen dosya çalıştırılabilir bir program değil'; exit 1; }\n"
-            . "new=\$(sum $a); echo \"@@NEW \$new\"\n"
-            . "stamp=\$(date +%Y%m%d-%H%M%S)\n";
-        foreach ($found['targets'] as $t) {
-            $r = Ssh::q($t['real']);
-            $script .= "real=$r\n"
-                . "if [ -d \"\$(dirname \"\$real\")\" ]; then\n"
-                . "  old=''; skip=''; if [ -f \"\$real\" ]; then old=\$(sum \"\$real\"); cp -p \"\$real\" \"\$real.bak-\$stamp\" || { echo \"@@ERR yedek alınamadı: \$real\"; skip=1; }; fi\n"
-                . "  if [ -n \"\$skip\" ]; then :\n"
-                . "  elif cp $a \"\$real.new\" && chmod 755 \"\$real.new\" && mv -f \"\$real.new\" \"\$real\"; then\n"
-                . "    now=\$(sum \"\$real\"); [ \"\$now\" = \"\$new\" ] && echo \"@@DONE \$real|\$old|\$now|\$real.bak-\$stamp\" || echo \"@@ERR doğrulama başarısız (md5 farklı): \$real\"\n"
-                . "  else echo \"@@ERR kopyalanamadı: \$real\"; fi\n"
-                . "else echo \"@@ERR klasör yok: \$real\"; fi\n";
-        }
-        // the services' own links / files: make sure they are executable too
-        $links = [];
-        foreach ($found['targets'] as $t) {
-            foreach ($t['links'] as $l) {
-                $links[] = Ssh::q($l);
-            }
-        }
-        if ($links) {
-            $script .= 'chmod 755 ' . implode(' ', $links) . " 2>/dev/null; true\n";
-        }
+        $safePerms = (bool) (Settings::get('deploy_safe_perms') ?? false);
+        $script = self::generateDeployScript($artifact, $found['targets'], $safePerms);
         $out = $ssh->run($script, 180)['out'];
         $installed = [];
         if (preg_match_all('/^@@DONE (.+)$/m', $out, $m)) {
@@ -936,6 +911,46 @@ SH;
         }
         Audit::log('build.deploy', $actor, $artifact, ['kind' => $kind, 'targets' => array_column($installed, 'path'), 'identical' => array_column($installed, 'identical')]);
         return ['installed' => $installed, 'errors' => $errs, 'missing' => $found['missing'], 'identical' => !in_array(false, array_column($installed, 'identical'), true)];
+    }
+
+    /**
+     * Generates deployment shell script.
+     * Metin2 game servers require chmod 777 by default for channel binaries and symlinks.
+     * When deploy_safe_perms is enabled, chmod 755 is used instead.
+     *
+     * @param array<int, array{real: string, links: string[], services?: string[]}> $targets
+     */
+    public static function generateDeployScript(string $artifact, array $targets, bool $safePerms = false): string
+    {
+        $perm = $safePerms ? '755' : '777';
+        $a = Ssh::q($artifact);
+        $script = "sum() { md5 -q \"\$1\" 2>/dev/null || md5sum \"\$1\" 2>/dev/null | cut -d' ' -f1; }\n"
+            . "[ -f $a ] || { echo '@@ERR Derlenen dosya bulunamadı'; exit 1; }\n"
+            . "file -b $a | grep -q ELF || { echo '@@ERR Seçilen dosya çalıştırılabilir bir program değil'; exit 1; }\n"
+            . "new=\$(sum $a); echo \"@@NEW \$new\"\n"
+            . "stamp=\$(date +%Y%m%d-%H%M%S)\n";
+        foreach ($targets as $t) {
+            $r = Ssh::q($t['real']);
+            $script .= "real=$r\n"
+                . "if [ -d \"\$(dirname \"\$real\")\" ]; then\n"
+                . "  old=''; skip=''; if [ -f \"\$real\" ]; then old=\$(sum \"\$real\"); cp -p \"\$real\" \"\$real.bak-\$stamp\" || { echo \"@@ERR yedek alınamadı: \$real\"; skip=1; }; fi\n"
+                . "  if [ -n \"\$skip\" ]; then :\n"
+                . "  elif cp $a \"\$real.new\" && chmod $perm \"\$real.new\" && mv -f \"\$real.new\" \"\$real\"; then\n"
+                . "    now=\$(sum \"\$real\"); [ \"\$now\" = \"\$new\" ] && echo \"@@DONE \$real|\$old|\$now|\$real.bak-\$stamp\" || echo \"@@ERR doğrulama başarısız (md5 farklı): \$real\"\n"
+                . "  else echo \"@@ERR kopyalanamadı: \$real\"; fi\n"
+                . "else echo \"@@ERR klasör yok: \$real\"; fi\n";
+        }
+        // the services' own links / files: make sure they are executable too
+        $links = [];
+        foreach ($targets as $t) {
+            foreach ($t['links'] ?? [] as $l) {
+                $links[] = Ssh::q($l);
+            }
+        }
+        if ($links) {
+            $script .= "chmod $perm " . implode(' ', $links) . " 2>/dev/null; true\n";
+        }
+        return $script;
     }
 
     /* ================================================================== diagnosis */

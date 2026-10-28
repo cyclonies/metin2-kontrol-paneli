@@ -11,6 +11,8 @@ storage/app.key
 # Storage Runtime Files (Preserve directory structure)
 storage/*.flag
 storage/*.json
+storage/*.sqlite*
+storage/*.db*
 storage/sessions/*
 storage/tmp/*
 storage/logs/*

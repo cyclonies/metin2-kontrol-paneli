@@ -71,6 +71,7 @@ $e = [Page::class, 'e'];
       <a class="nav__link" href="#quests" data-view-link="quests" data-perm="files.write" data-tip="Quest Derleyici"><i data-i="zap"></i><span>Quest Derleyici</span></a>
       <a class="nav__link" href="#performance" data-view-link="performance" data-perm="dashboard" data-tip="Performans & RAM"><i data-i="activity"></i><span>Performans & RAM</span></a>
       <a class="nav__link" href="#diff" data-view-link="diff" data-perm="files.read" data-tip="Dosya Karşılaştırıcı"><i data-i="columns"></i><span>Dosya Diff</span></a>
+      <a class="nav__link" href="#protection" data-view-link="protection" data-perm="protection.view" data-tip="Koruma &amp; İzleme"><i data-i="shield-check"></i><span>Koruma</span><em class="nav__count nav__count--warn" id="protection-nav-count" hidden>!</em></a>
       <div class="nav__label" data-perm="settings.manage">Güvenlik</div>
       <div class="nav__accordion" id="sec-nav-accordion" data-perm="settings.manage">
         <a class="nav__link nav__link--parent" href="#security" data-view-link="security" data-tip="Güvenlik Merkezi" id="sec-nav-toggle">
@@ -708,6 +709,370 @@ $e = [Page::class, 'e'];
           </div>
           <div id="diff-output-container" class="diff-viewer"></div>
         </div>
+      </section>
+
+      <!-- ============ PROTECTION (K1) ============ -->
+      <section class="view" data-view="protection" aria-labelledby="h-protection">
+        <div class="page-head">
+          <div>
+            <h1 id="h-protection">Koruma ve Güvenlik İzleme</h1>
+            <p>Korunan yollar, salt-okunur güvenlik denetimleri ve risk yönetimi altyapısı (K1).</p>
+          </div>
+          <div class="page-head__actions">
+            <button class="btn btn--secondary" id="prot-refresh-btn"><i data-i="refresh-cw"></i>Yenile</button>
+            <button class="btn btn--secondary" id="prot-audit-perms-btn" title="777 ve dosya izinlerini salt-okunur tara (Oyun davranışı korunur)"><i data-i="shield"></i>İzin Denetimi</button>
+            <button class="btn btn--secondary" id="prot-audit-ports-btn" title="Dinlenen portları ve Metin2 servislerini listele"><i data-i="wifi"></i>Port Denetimi</button>
+            <button class="btn btn--secondary" id="prot-audit-secrets-btn" title="Web kök dizininde .env, app.key ve sızıntı denetimi"><i data-i="lock"></i>Gizli Bilgi Denetimi</button>
+            <button class="btn btn--secondary" id="prot-scan-traces-btn" title="Cron, SSH anahtarları, şüpheli süreçler ve web kabuğu taraması"><i data-i="search"></i>Şüpheli İz Taraması</button>
+            <button class="btn btn--primary" id="prot-add-path-btn" data-perm="protection.manage"><i data-i="plus"></i>Korunan Yol Ekle</button>
+          </div>
+        </div>
+
+        <!-- Protection Summary Metrics -->
+        <div class="grid grid--4 mb-4">
+          <div class="card stat-card">
+            <span class="stat-card__label">Toplam Bulgu</span>
+            <strong class="stat-card__val" id="prot-stat-total">0</strong>
+            <span class="muted text-xs">Tespit edilen güvenlik kayıtları</span>
+          </div>
+          <div class="card stat-card">
+            <span class="stat-card__label">Açık Bulgular</span>
+            <strong class="stat-card__val text-warn" id="prot-stat-open">0</strong>
+            <span class="muted text-xs">İnceleme bekleyen kontroller</span>
+          </div>
+          <div class="card stat-card">
+            <span class="stat-card__label">Kabul Edilen Riskler</span>
+            <strong class="stat-card__val text-info" id="prot-stat-accepted">0</strong>
+            <span class="muted text-xs">Gerekçeli onaylanmış durumlar</span>
+          </div>
+          <div class="card stat-card">
+            <span class="stat-card__label">Korunan Yollar</span>
+            <strong class="stat-card__val" id="prot-stat-paths">0</strong>
+            <span class="muted text-xs">İzlenen ve sınırlanan yollar</span>
+          </div>
+        </div>
+
+        <!-- Protection Score Banner (K7) -->
+        <div class="card mb-4" id="prot-score-card" style="background:var(--bg-subtle);border-left:4px solid var(--primary);">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+            <div>
+              <div style="display:flex;align-items:center;gap:8px;">
+                <span class="badge badge--success" id="prot-score-grade" style="font-size:1rem;padding:4px 10px;">A (100/100)</span>
+                <strong>Açıklanabilir Sunucu Koruma Skoru</strong>
+              </div>
+              <p class="muted text-xs mt-1" id="prot-score-explanation">Koruma skoru yükleniyor…</p>
+            </div>
+            <div style="display:flex;gap:8px;">
+              <button class="btn btn--sm btn--secondary" id="prot-export-json-btn"><i data-i="download"></i>JSON Raporu</button>
+              <button class="btn btn--sm btn--secondary" id="prot-export-csv-btn"><i data-i="file-text"></i>CSV Raporu</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="seg seg--page" id="prot-tabs" role="tablist">
+          <button class="is-active" data-ptab="findings"><i data-i="alert-triangle"></i>Güvenlik Bulguları</button>
+          <button data-ptab="paths"><i data-i="folder-lock"></i>Korunan Yollar Kaydı</button>
+          <button data-ptab="baselines"><i data-i="shield-check"></i>Bütünlük Baseline (K2)</button>
+          <button data-ptab="exceptions"><i data-i="file-minus"></i>Dinamik İstisnalar (K2)</button>
+        </div>
+
+        <!-- 1. Bulgular Tab -->
+        <div id="prot-panel-findings">
+          <div class="card mb-4">
+            <div class="filters-row" style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;">
+              <div>
+                <label class="label">Kategori</label>
+                <select class="input select" id="prot-filter-cat">
+                  <option value="">Tüm Kategoriler</option>
+                  <option value="permissions">İzinler (Permissions)</option>
+                  <option value="integrity">Bütünlük (Integrity)</option>
+                  <option value="config">Yapılandırma (Config)</option>
+                  <option value="secrets">Gizli Bilgiler (Secrets)</option>
+                  <option value="network">Ağ &amp; Portlar (Network)</option>
+                </select>
+              </div>
+              <div>
+                <label class="label">Önem Seviyesi</label>
+                <select class="input select" id="prot-filter-sev">
+                  <option value="">Tüm Seviyeler</option>
+                  <option value="critical">Kritik</option>
+                  <option value="high">Yüksek</option>
+                  <option value="medium">Orta</option>
+                  <option value="low">Düşük</option>
+                  <option value="info">Bilgi</option>
+                </select>
+              </div>
+              <div>
+                <label class="label">Durum</label>
+                <select class="input select" id="prot-filter-status">
+                  <option value="">Tüm Durumlar</option>
+                  <option value="open" selected>Açık (İncelenmemiş)</option>
+                  <option value="accepted">Kabul Edilen Risk</option>
+                  <option value="resolved">Çözülmüş</option>
+                </select>
+              </div>
+              <div style="margin-top:24px;">
+                <label class="check">
+                  <input type="checkbox" id="prot-filter-gamedefault">
+                  <span>Sadece Oyun Varsayılanları</span>
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <div class="card card--flush">
+            <div class="table-wrap">
+              <table class="table" id="prot-findings-table">
+                <thead>
+                  <tr>
+                    <th style="width:100px;">Önem</th>
+                    <th style="width:120px;">Kategori</th>
+                    <th>Başlık &amp; Kontrol</th>
+                    <th>Hedef Yol</th>
+                    <th style="width:140px;">Oyun Varsayılanı</th>
+                    <th style="width:120px;">Durum</th>
+                    <th style="width:150px;">Son Görülme</th>
+                    <th style="width:120px;text-align:right;">İşlem</th>
+                  </tr>
+                </thead>
+                <tbody id="prot-findings-tbody">
+                  <tr><td colspan="8" class="text-center muted" style="padding:24px;">Bulgular yükleniyor…</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- 2. Korunan Yollar Tab -->
+        <div id="prot-panel-paths" hidden>
+          <div class="card card--flush">
+            <div class="table-wrap">
+              <table class="table" id="prot-paths-table">
+                <thead>
+                  <tr>
+                    <th>Yol (Path)</th>
+                    <th style="width:100px;">Tür</th>
+                    <th style="width:120px;">Özyinelemeli</th>
+                    <th>Açıklama</th>
+                    <th style="width:150px;">Kayıt Tarihi</th>
+                    <th style="width:90px;text-align:right;">İşlem</th>
+                  </tr>
+                </thead>
+                <tbody id="prot-paths-tbody">
+                  <tr><td colspan="6" class="text-center muted" style="padding:24px;">Korunan yollar yükleniyor…</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- 3. Bütünlük Baseline Tab (K2) -->
+        <div id="prot-panel-baselines" hidden>
+          <div class="card mb-3" style="display:flex;justify-content:space-between;align-items:center;">
+            <div>
+              <strong>Onaylı Bütünlük Başlangıç Değerleri (Baselines)</strong>
+              <p class="muted text-xs">İlk baseline kayıtları otomatik güvenli sayılmaz; yetkili onayı gerektirir. Doğrulama taraması salt-okunurdur ve dosyalara dokunmaz.</p>
+            </div>
+            <button class="btn btn--sm btn--primary" id="prot-add-baseline-btn" data-perm="protection.manage"><i data-i="plus"></i>Baseline Ekle</button>
+          </div>
+          <div class="card card--flush">
+            <div class="table-wrap">
+              <table class="table" id="prot-baselines-table">
+                <thead>
+                  <tr>
+                    <th>Dosya Yolu</th>
+                    <th>SHA-256 Hash</th>
+                    <th style="width:90px;">Boyut</th>
+                    <th style="width:120px;">Durum</th>
+                    <th style="width:140px;">Oluşturan</th>
+                    <th style="width:140px;">Onaylayan</th>
+                    <th style="width:130px;text-align:right;">İşlem</th>
+                  </tr>
+                </thead>
+                <tbody id="prot-baselines-tbody">
+                  <tr><td colspan="7" class="text-center muted" style="padding:24px;">Baseline verileri yükleniyor…</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- 4. Dinamik İstisnalar Tab (K2) -->
+        <div id="prot-panel-exceptions" hidden>
+          <div class="card mb-3" style="display:flex;justify-content:space-between;align-items:center;">
+            <div>
+              <strong>Dinamik ve Değişken Dosya İstisnaları</strong>
+              <p class="muted text-xs">Loglar, PID dosyaları, quest durumları ve soketler gibi oyun esnasında doğal olarak değişen dosyalar için kural tanımları.</p>
+            </div>
+            <button class="btn btn--sm btn--primary" id="prot-add-exception-btn" data-perm="protection.manage"><i data-i="plus"></i>İstisna Ekle</button>
+          </div>
+          <div class="card card--flush">
+            <div class="table-wrap">
+              <table class="table" id="prot-exceptions-table">
+                <thead>
+                  <tr>
+                    <th>Yol / Kalıp</th>
+                    <th style="width:140px;">Dinamik Oyun Dosyası</th>
+                    <th>Gerekçe</th>
+                    <th style="width:140px;">Tanımlayan</th>
+                    <th style="width:90px;text-align:right;">İşlem</th>
+                  </tr>
+                </thead>
+                <tbody id="prot-exceptions-tbody">
+                  <tr><td colspan="5" class="text-center muted" style="padding:24px;">İstisnalar yükleniyor…</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- Modal: Risk Kabul Et -->
+        <dialog class="modal" id="prot-modal-accept" style="max-width:550px;">
+          <form class="modal__card" id="prot-form-accept">
+            <div class="modal__head">
+              <h3>Güvenlik Riskini Kabul Et</h3>
+              <button type="button" class="icon-btn" data-modal-close aria-label="Kapat"><i data-i="x"></i></button>
+            </div>
+            <div class="modal__body">
+              <p class="muted text-sm mb-3">Bu bulguyu sistem veya oyun işleyişi gereği kabul edilmiş risk olarak işaretleyin. Bu işlem denetim kaydına yazılacaktır.</p>
+              <div class="mb-3">
+                <label class="label">Bulgu ID / Hedef Yol</label>
+                <input class="input mono" id="prot-accept-target" readonly>
+                <input type="hidden" id="prot-accept-id">
+              </div>
+              <div class="mb-3">
+                <label class="check">
+                  <input type="checkbox" id="prot-accept-is-gamedefault">
+                  <span>Bu durum Metin2 sunucu mimarisi için zorunlu oyun varsayılanıdır (örn: chmod 777)</span>
+                </label>
+              </div>
+              <div class="mb-3">
+                <label class="label">Kabul Gerekçesi (Zorunlu, en az 5 karakter)</label>
+                <textarea class="input" id="prot-accept-reason" rows="3" required placeholder="Neden bu riskin kabul edildiğini, iş veya teknik zorunluluğu detaylandırın..."></textarea>
+              </div>
+            </div>
+            <div class="modal__foot" style="justify-content:flex-end;display:flex;gap:8px;">
+              <button type="button" class="btn btn--secondary" data-modal-close>Vazgeç</button>
+              <button type="submit" class="btn btn--primary">Riski Kabul Et ve Kaydet</button>
+            </div>
+          </form>
+        </dialog>
+
+        <!-- Modal: Korunan Yol Ekle -->
+        <dialog class="modal" id="prot-modal-add-path" style="max-width:550px;">
+          <form class="modal__card" id="prot-form-add-path">
+            <div class="modal__head">
+              <h3>Yeni Korunan Yol Kaydı</h3>
+              <button type="button" class="icon-btn" data-modal-close aria-label="Kapat"><i data-i="x"></i></button>
+            </div>
+            <div class="modal__body">
+              <div class="mb-3">
+                <label class="label">Yol (Tam Dosya veya Dizin Yolu)</label>
+                <input class="input mono" id="prot-new-path" required placeholder="/usr/game/share/bin/game">
+              </div>
+              <div class="mb-3">
+                <label class="label">Yol Türü</label>
+                <select class="input select" id="prot-new-type">
+                  <option value="file">Dosya (File)</option>
+                  <option value="directory">Dizin (Directory)</option>
+                </select>
+              </div>
+              <div class="mb-3">
+                <label class="check">
+                  <input type="checkbox" id="prot-new-recursive">
+                  <span>Alt dizinleri de kapsasın (Recursive boundary)</span>
+                </label>
+              </div>
+              <div class="mb-3">
+                <label class="label">Açıklama</label>
+                <input class="input" id="prot-new-desc" placeholder="Bu yolun koruma amacı ve bağlamı">
+              </div>
+            </div>
+            <div class="modal__foot" style="justify-content:flex-end;display:flex;gap:8px;">
+              <button type="button" class="btn btn--secondary" data-modal-close>Vazgeç</button>
+              <button type="submit" class="btn btn--primary">Kaydet</button>
+            </div>
+          </form>
+        </dialog>
+
+        <!-- Modal: Bulgu Detayı & Maskelenmiş Kanıt -->
+        <dialog class="modal" id="prot-modal-detail" style="max-width:650px;">
+          <div class="modal__card">
+            <div class="modal__head">
+              <h3 id="prot-detail-title">Bulgu Detayı</h3>
+              <button type="button" class="icon-btn" data-modal-close aria-label="Kapat"><i data-i="x"></i></button>
+            </div>
+            <div class="modal__body">
+              <div id="prot-detail-content"></div>
+            </div>
+            <div class="modal__foot" style="justify-content:flex-end;display:flex;gap:8px;">
+              <button type="button" class="btn btn--secondary" data-modal-close>Kapat</button>
+            </div>
+          </div>
+        </dialog>
+
+        <!-- Modal: Baseline Ekle (K2) -->
+        <dialog class="modal" id="prot-modal-add-baseline" style="max-width:550px;">
+          <form class="modal__card" id="prot-form-add-baseline">
+            <div class="modal__head">
+              <h3>Bütünlük Baseline Oluştur</h3>
+              <button type="button" class="icon-btn" data-modal-close aria-label="Kapat"><i data-i="x"></i></button>
+            </div>
+            <div class="modal__body">
+              <p class="muted text-xs mb-3">Oluşturulan baseline 'Onay Bekliyor' (pending_approval) olarak kaydedilir. Güvenlik gereği yetkili kullanıcı tarafından açıkça onaylanmalıdır.</p>
+              <div class="mb-3">
+                <label class="label">Dosya Yolu</label>
+                <input class="input mono" id="prot-base-path" required placeholder="/usr/game/share/bin/game">
+              </div>
+              <div class="mb-3">
+                <label class="label">SHA-256 Hash</label>
+                <input class="input mono" id="prot-base-sha256" required minlength="64" maxlength="64" placeholder="64 karakterlik sha256 hash değeri">
+              </div>
+              <div class="mb-3">
+                <label class="label">Dosya Boyutu (Bayt)</label>
+                <input class="input" type="number" id="prot-base-size" required min="0" placeholder="Örn: 10485760">
+              </div>
+              <div class="mb-3">
+                <label class="label">Dosya Türü</label>
+                <input class="input" id="prot-base-type" value="executable" placeholder="executable, elf, script, binary, config">
+              </div>
+            </div>
+            <div class="modal__foot" style="justify-content:flex-end;display:flex;gap:8px;">
+              <button type="button" class="btn btn--secondary" data-modal-close>Vazgeç</button>
+              <button type="submit" class="btn btn--primary">Baseline Kaydet</button>
+            </div>
+          </form>
+        </dialog>
+
+        <!-- Modal: İstisna Ekle (K2) -->
+        <dialog class="modal" id="prot-modal-add-exception" style="max-width:550px;">
+          <form class="modal__card" id="prot-form-add-exception">
+            <div class="modal__head">
+              <h3>Dinamik Dosya İstisnası Ekle</h3>
+              <button type="button" class="icon-btn" data-modal-close aria-label="Kapat"><i data-i="x"></i></button>
+            </div>
+            <div class="modal__body">
+              <div class="mb-3">
+                <label class="label">Yol / Kalıp</label>
+                <input class="input mono" id="prot-exc-path" required placeholder="/usr/game/cores/core1/syserr">
+              </div>
+              <div class="mb-3">
+                <label class="check">
+                  <input type="checkbox" id="prot-exc-isdynamic" checked>
+                  <span>Dinamik oyun dosyası (log, pid, socket vb.)</span>
+                </label>
+              </div>
+              <div class="mb-3">
+                <label class="label">İstisna Gerekçesi</label>
+                <textarea class="input" id="prot-exc-reason" required rows="2" placeholder="Neden bu dosyanın değişken olduğu ve alarm üretmemesi gerektiği..."></textarea>
+              </div>
+            </div>
+            <div class="modal__foot" style="justify-content:flex-end;display:flex;gap:8px;">
+              <button type="button" class="btn btn--secondary" data-modal-close>Vazgeç</button>
+              <button type="submit" class="btn btn--primary">İstisna Kaydet</button>
+            </div>
+          </form>
+        </dialog>
       </section>
 
       <!-- ============ USERS ============ -->

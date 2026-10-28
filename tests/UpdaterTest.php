@@ -25,6 +25,7 @@ final class UpdaterTest extends TestCase
 
     public function testZipPackageVerificationDetectsZipSlip(): void
     {
+        self::requireClass(\ZipArchive::class);
         $tmpZip = Config::storage('tmp/test_zipslip_' . bin2hex(random_bytes(4)) . '.zip');
         @mkdir(dirname($tmpZip), 0700, true);
 
@@ -45,6 +46,7 @@ final class UpdaterTest extends TestCase
 
     public function testZipPackageVerificationDetectsAbsolutePath(): void
     {
+        self::requireClass(\ZipArchive::class);
         $tmpZip = Config::storage('tmp/test_abspath_' . bin2hex(random_bytes(4)) . '.zip');
         @mkdir(dirname($tmpZip), 0700, true);
 
@@ -65,6 +67,7 @@ final class UpdaterTest extends TestCase
 
     public function testZipPackageVerificationValidatesSha256Checksum(): void
     {
+        self::requireClass(\ZipArchive::class);
         $tmpZip = Config::storage('tmp/test_valid_' . bin2hex(random_bytes(4)) . '.zip');
         @mkdir(dirname($tmpZip), 0700, true);
 

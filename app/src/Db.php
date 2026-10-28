@@ -60,7 +60,7 @@ final class Db
     }
 
     /** Lets the installer reuse its own connection. */
-    public static function use(PDO $pdo): void
+    public static function use(?PDO $pdo): void
     {
         self::$pdo = $pdo;
     }
@@ -328,6 +328,126 @@ final class Db
                  VALUES ('report_generation', 'report_generation', 1, 3600, 0, UNIX_TIMESTAMP(), UNIX_TIMESTAMP())
                  ON DUPLICATE KEY UPDATE updated_at = UNIX_TIMESTAMP()",
             ],
+            7 => [
+                "CREATE TABLE IF NOT EXISTS protected_paths (
+                    id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                    tenant_id VARCHAR(64) NOT NULL DEFAULT 'default',
+                    server_id INT UNSIGNED NOT NULL DEFAULT 1,
+                    path VARCHAR(500) NOT NULL,
+                    path_type ENUM('file','directory') NOT NULL DEFAULT 'file',
+                    is_recursive TINYINT(1) NOT NULL DEFAULT 0,
+                    allow_read TINYINT(1) NOT NULL DEFAULT 1,
+                    allow_write TINYINT(1) NOT NULL DEFAULT 0,
+                    description VARCHAR(255) NOT NULL DEFAULT '',
+                    created_at BIGINT NOT NULL,
+                    updated_at BIGINT NOT NULL,
+                    UNIQUE KEY uq_protected_path (tenant_id, server_id, path(191)),
+                    KEY idx_protected_tenant_server (tenant_id, server_id)
+                ) $o",
+                "CREATE TABLE IF NOT EXISTS protection_findings (
+                    id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                    finding_id VARCHAR(64) NOT NULL,
+                    tenant_id VARCHAR(64) NOT NULL DEFAULT 'default',
+                    server_id INT UNSIGNED NOT NULL DEFAULT 1,
+                    category VARCHAR(64) NOT NULL,
+                    severity ENUM('info','low','medium','high','critical') NOT NULL DEFAULT 'info',
+                    target_path VARCHAR(255) NOT NULL,
+                    check_name VARCHAR(128) NOT NULL,
+                    title VARCHAR(255) NOT NULL,
+                    message TEXT NOT NULL,
+                    evidence TEXT NULL,
+                    confidence ENUM('low','medium','high') NOT NULL DEFAULT 'high',
+                    is_game_default TINYINT(1) NOT NULL DEFAULT 0,
+                    risk_accepted TINYINT(1) NOT NULL DEFAULT 0,
+                    accepted_by VARCHAR(64) NULL,
+                    accepted_at BIGINT NULL,
+                    accepted_reason TEXT NULL,
+                    status ENUM('open','accepted','resolved') NOT NULL DEFAULT 'open',
+                    first_seen_at BIGINT NOT NULL,
+                    last_seen_at BIGINT NOT NULL,
+                    audit_history JSON NULL,
+                    created_at BIGINT NOT NULL,
+                    updated_at BIGINT NOT NULL,
+                    UNIQUE KEY uq_findings_id (finding_id),
+                    KEY idx_findings_lookup (tenant_id, server_id, status, severity),
+                    KEY idx_findings_target (target_path),
+                    KEY idx_findings_last_seen (last_seen_at)
+                ) $o",
+                "CREATE TABLE IF NOT EXISTS protection_command_log (
+                    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                    tenant_id VARCHAR(64) NOT NULL DEFAULT 'default',
+                    server_id INT UNSIGNED NOT NULL,
+                    user_id INT UNSIGNED NOT NULL,
+                    command_key VARCHAR(64) NOT NULL,
+                    executed_command TEXT NOT NULL,
+                    status ENUM('success','failed','rejected','timeout') NOT NULL,
+                    output_snippet TEXT NULL,
+                    execution_time_ms INT UNSIGNED NOT NULL DEFAULT 0,
+                    created_at BIGINT NOT NULL,
+                    KEY idx_cmd_log (tenant_id, server_id, created_at)
+                ) $o",
+            ],
+            8 => [
+                "CREATE TABLE IF NOT EXISTS file_integrity_baselines (
+                    id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                    tenant_id VARCHAR(64) NOT NULL DEFAULT 'default',
+                    server_id INT UNSIGNED NOT NULL DEFAULT 1,
+                    path VARCHAR(500) NOT NULL,
+                    sha256 VARCHAR(64) NOT NULL,
+                    size BIGINT NOT NULL,
+                    file_type VARCHAR(64) NOT NULL DEFAULT 'file',
+                    permissions VARCHAR(10) NULL,
+                    status ENUM('pending_approval','approved','superseded','rejected') NOT NULL DEFAULT 'pending_approval',
+                    approved_by VARCHAR(64) NULL,
+                    approved_at BIGINT NULL,
+                    created_by VARCHAR(64) NOT NULL,
+                    created_at BIGINT NOT NULL,
+                    updated_at BIGINT NOT NULL,
+                    KEY idx_baseline_lookup (tenant_id, server_id, path(191), status)
+                ) $o",
+                "CREATE TABLE IF NOT EXISTS file_integrity_scans (
+                    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                    tenant_id VARCHAR(64) NOT NULL DEFAULT 'default',
+                    server_id INT UNSIGNED NOT NULL DEFAULT 1,
+                    path VARCHAR(500) NOT NULL,
+                    scan_sha256 VARCHAR(64) NOT NULL,
+                    scan_size BIGINT NOT NULL,
+                    baseline_sha256 VARCHAR(64) NULL,
+                    status ENUM('match','changed','new_file','missing','baseline_missing') NOT NULL,
+                    change_origin ENUM('panel_operation','external_change','unknown_origin','none') NOT NULL DEFAULT 'none',
+                    operation_id VARCHAR(64) NULL,
+                    details JSON NULL,
+                    scanned_at BIGINT NOT NULL,
+                    KEY idx_scans_lookup (tenant_id, server_id, path(191), scanned_at)
+                ) $o",
+                "CREATE TABLE IF NOT EXISTS file_integrity_exceptions (
+                    id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                    tenant_id VARCHAR(64) NOT NULL DEFAULT 'default',
+                    server_id INT UNSIGNED NOT NULL DEFAULT 1,
+                    path VARCHAR(500) NOT NULL,
+                    reason TEXT NOT NULL,
+                    is_game_dynamic TINYINT(1) NOT NULL DEFAULT 1,
+                    created_by VARCHAR(64) NOT NULL,
+                    created_at BIGINT NOT NULL,
+                    UNIQUE KEY uq_exception_path (tenant_id, server_id, path(191))
+                ) $o",
+            ],
+            9 => [
+                "CREATE TABLE IF NOT EXISTS file_versions (
+                    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                    tenant_id VARCHAR(64) NOT NULL DEFAULT 'default',
+                    server_id INT UNSIGNED NOT NULL DEFAULT 1,
+                    path VARCHAR(500) NOT NULL,
+                    version_num INT UNSIGNED NOT NULL DEFAULT 1,
+                    sha256 VARCHAR(64) NOT NULL,
+                    size BIGINT NOT NULL DEFAULT 0,
+                    content_enc LONGTEXT NOT NULL,
+                    description VARCHAR(255) NOT NULL DEFAULT '',
+                    created_by VARCHAR(64) NOT NULL,
+                    created_at BIGINT NOT NULL,
+                    KEY idx_file_versions (tenant_id, server_id, path(191), version_num)
+                ) $o",
+            ],
         ];
     }
 
@@ -340,6 +460,38 @@ final class Db
     public static function migrate(): void
     {
         $pdo = self::$pdo ?? self::pdo();
+        $isSqlite = $pdo->getAttribute(\PDO::ATTR_DRIVER_NAME) === 'sqlite';
+
+        if ($isSqlite) {
+            $pdo->exec("CREATE TABLE IF NOT EXISTS schema_migrations (
+                version INTEGER PRIMARY KEY,
+                applied_at BIGINT NOT NULL
+            )");
+            $current = (int) $pdo->query('SELECT COALESCE(MAX(version), 0) FROM schema_migrations')->fetchColumn();
+            if ($current >= self::latestVersion()) {
+                return;
+            }
+            foreach (self::migrations() as $version => $statements) {
+                if ($version <= $current) {
+                    continue;
+                }
+                foreach ($statements as $sql) {
+                    $s = preg_replace('/ENGINE=[A-Za-z0-9]+\s*(DEFAULT\s+CHARSET=[A-Za-z0-9]+)?(\s*COLLATE=[A-Za-z0-9_]+)?/i', '', $sql);
+                    $s = str_replace(['INT UNSIGNED NOT NULL AUTO_INCREMENT', 'BIGINT UNSIGNED NOT NULL AUTO_INCREMENT'], 'INTEGER', $s);
+                    $s = preg_replace('/ENUM\([^)]+\)/i', 'TEXT', $s);
+                    $s = preg_replace('/JSON/i', 'TEXT', $s);
+                    $s = preg_replace('/\([0-9]+\)/', '', $s); // strip index lengths like path(191)
+                    $s = preg_replace('/\bON DUPLICATE KEY UPDATE.*$/i', '', $s);
+                    try {
+                        $pdo->exec($s);
+                    } catch (\Throwable) {}
+                }
+                $st = $pdo->prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)');
+                $st->execute([$version, time()]);
+            }
+            return;
+        }
+
         $pdo->exec("CREATE TABLE IF NOT EXISTS schema_migrations (
             version INT UNSIGNED NOT NULL PRIMARY KEY,
             applied_at BIGINT NOT NULL

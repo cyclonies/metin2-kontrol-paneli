@@ -12,7 +12,12 @@ if (!$testFiles) {
 $total = 0;
 $passed = 0;
 $failed = 0;
+$skipped = 0;
+$blocked = 0;
+
 $failures = [];
+$skippedList = [];
+$blockedList = [];
 
 echo "\n--- Running Kontrol Merkezi Unit Tests ---\n\n";
 
@@ -41,23 +46,51 @@ foreach ($testFiles as $file) {
                 throw new \RuntimeException("Expected exception '$expected' was not thrown.");
             }
             $passed++;
-            echo "  \033[32m✔\033[0m {$testName}\n";
+            echo "  \033[32m✔ [PASS]\033[0m {$testName}\n";
+        } catch (\PHPUnit\Framework\SkippedTestError $e) {
+            $skipped++;
+            echo "  \033[33m⊘ [ATLANDI/SKIP]\033[0m {$testName} - " . $e->getMessage() . "\n";
+            $skippedList[] = "{$testName}: " . $e->getMessage();
+        } catch (\PHPUnit\Framework\BlockedTestError $e) {
+            $blocked++;
+            echo "  \033[35m⛔ [BLOCKED]\033[0m {$testName} - " . $e->getMessage() . "\n";
+            $blockedList[] = "{$testName}: " . $e->getMessage();
         } catch (\Throwable $e) {
             $expected = $instance->getExpectedException();
             if ($expected && ($e instanceof $expected || is_subclass_of($e, $expected))) {
                 $passed++;
-                echo "  \033[32m✔\033[0m {$testName} (caught expected " . basename(str_replace('\\', '/', get_class($e))) . ")\n";
+                echo "  \033[32m✔ [PASS]\033[0m {$testName} (caught expected " . basename(str_replace('\\', '/', get_class($e))) . ")\n";
             } else {
                 $failed++;
-                echo "  \033[31m✘\033[0m {$testName} - " . $e->getMessage() . "\n";
+                echo "  \033[31m✘ [FAIL]\033[0m {$testName} - " . $e->getMessage() . "\n";
                 $failures[] = "{$testName}: " . $e->getMessage() . " at " . $e->getFile() . ":" . $e->getLine();
+            }
+        } finally {
+            if (method_exists($instance, 'tearDown')) {
+                try {
+                    $instance->tearDown();
+                } catch (\Throwable) {}
             }
         }
     }
 }
 
 echo "\n------------------------------------------\n";
-echo "Tests: {$total}, Passed: {$passed}, Failed: {$failed}\n";
+echo "Tests: {$total}, Passed: {$passed}, Failed: {$failed}, Skipped (Atlandı): {$skipped}, Blocked: {$blocked}\n";
+
+if ($skipped > 0) {
+    echo "\nSkipped Tests (Atlandı):\n";
+    foreach ($skippedList as $s) {
+        echo " - {$s}\n";
+    }
+}
+
+if ($blocked > 0) {
+    echo "\nBlocked Tests:\n";
+    foreach ($blockedList as $b) {
+        echo " - {$b}\n";
+    }
+}
 
 if ($failed > 0) {
     echo "\nFailures:\n";
@@ -67,5 +100,5 @@ if ($failed > 0) {
     exit(1);
 }
 
-echo "\033[32mALL TESTS PASSED SUCCESSFULLY!\033[0m\n\n";
+echo "\033[32mALL ELIGIBLE TESTS COMPLETED SUCCESSFULLY!\033[0m\n\n";
 exit(0);

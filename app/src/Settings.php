@@ -27,6 +27,8 @@ final class Settings
         'catalog_url' => '',            // '' = yerel katalog (app/catalog.json) veya kendi API adresiniz
         'custom_catalog' => [],         // the owner's own packages and tools
         'watchdog_enabled' => false,    // auto-restarts crashed/stopped cores
+        'deploy_safe_perms' => false,   // Metin2 varsayılanı chmod 777; etkinleştirilirse derleme dağıtımında chmod 755 kullanılır
+        'rollback_enabled' => false,    // K5 kontrollü geri alma; varsayılan olarak kapalıdır
         'github_owner' => 'cyclonies',           // GitHub repository owner / organization
         'github_repo' => 'metin2-kontrol-paneli', // GitHub repository name
         'github_channel' => 'stable',   // 'stable' or 'beta'

@@ -19,9 +19,9 @@ final class Users
         'sistem' => 'Sistem Yöneticisi',
     ];
 
-    private const PERMS_VIEWER = ['dashboard', 'files.read', 'logs.read'];
+    private const PERMS_VIEWER = ['dashboard', 'files.read', 'logs.read', 'protection.view'];
     private const PERMS_OPERATOR = ['server.control', 'files.write', 'terminal', 'logs.clear', 'commands', 'build'];
-    private const PERMS_ADMIN = ['users.manage', 'settings.manage', 'audit.view', 'updates.view'];
+    private const PERMS_ADMIN = ['users.manage', 'settings.manage', 'audit.view', 'updates.view', 'protection.manage'];
     private const PERMS_SISTEM = ['updates.manage'];
 
     public const USERNAME_RE = '/^[A-Za-z0-9._-]{3,32}$/';

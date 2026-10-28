@@ -20,6 +20,7 @@ final class UpdateSystemTest extends TestCase
 
     private function getTestDb(): PDO
     {
+        self::requireExtension('pdo_sqlite');
         @mkdir(Config::storage(), 0700, true);
 
         if (self::$sqlitePdo === null) {

@@ -238,6 +238,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     quests: { title: 'Quest Derleyici', perm: 'files.write' },
     performance: { title: 'Performans & Bellek', perm: 'dashboard' },
     diff: { title: 'Dosya Karşılaştırıcı', perm: 'files.read' },
+    protection: { title: 'Koruma ve Güvenlik İzleme', perm: 'protection.view' },
     security: { title: 'Güvenlik Merkezi', perm: 'settings.manage' },
     'sec-pf': { title: 'Güvenlik duvarı (PF)', perm: 'settings.manage', section: 'security', tab: 'pf' },
     'sec-fail2ban': { title: 'Fail2ban', perm: 'settings.manage', section: 'security', tab: 'fail2ban' },
@@ -327,6 +328,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (name === 'quests') Quests.enter();
     if (name === 'performance') Perf.enter();
     if (name === 'diff') Diff.enter();
+    if (name === 'protection') Prot.enter();
     if (section === 'security') { Sec.enter(VIEWS[name].tab || 'overview'); Build.refresh(); }
     if (name === 'users') Users.load();
     if (name === 'account') Account.render();
@@ -5028,6 +5030,516 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
     },
   };
+
+  /* =====================================================================
+     K1: Koruma ve Güvenlik İzleme (Protection)
+     ===================================================================== */
+  const Prot = {
+    _bound: false,
+    tab: 'findings',
+
+    async enter() {
+      this.bindEvents();
+      await this.refresh();
+    },
+
+    bindEvents() {
+      if (this._bound) return;
+      this._bound = true;
+
+      // Tab switcher
+      $$('#prot-tabs button').forEach(btn => {
+        btn.addEventListener('click', () => {
+          $$('#prot-tabs button').forEach(b => b.classList.remove('is-active'));
+          btn.classList.add('is-active');
+          this.tab = btn.dataset.ptab;
+          $('#prot-panel-findings').hidden = this.tab !== 'findings';
+          $('#prot-panel-paths').hidden = this.tab !== 'paths';
+          $('#prot-panel-baselines').hidden = this.tab !== 'baselines';
+          $('#prot-panel-exceptions').hidden = this.tab !== 'exceptions';
+          if (this.tab === 'paths') this.loadPaths();
+          else if (this.tab === 'baselines') this.loadBaselines();
+          else if (this.tab === 'exceptions') this.loadExceptions();
+          else this.loadFindings();
+        });
+      });
+
+      // Filter events
+      $('#prot-filter-cat')?.addEventListener('change', () => this.loadFindings());
+      $('#prot-filter-sev')?.addEventListener('change', () => this.loadFindings());
+      $('#prot-filter-status')?.addEventListener('change', () => this.loadFindings());
+      $('#prot-filter-gamedefault')?.addEventListener('change', () => this.loadFindings());
+      $('#prot-refresh-btn')?.addEventListener('click', () => this.refresh());
+
+      // K3 Audit Triggers
+      $('#prot-audit-perms-btn')?.addEventListener('click', async () => {
+        toast('İzin denetimi başlatıldı (Salt-okunur)…');
+        try {
+          const r = await Api.post('protection/audit/permissions');
+          toast(`İzin denetimi tamamlandı: ${r.audited_count} yol incelendi, ${r.findings_count} bulgu kaydedildi.`);
+          this.refresh();
+        } catch (err) {
+          alert('Denetim hatası: ' + (err.message || 'Hata'));
+        }
+      });
+
+      $('#prot-audit-ports-btn')?.addEventListener('click', async () => {
+        toast('Port ve servis denetimi başlatıldı (Salt-okunur)…');
+        try {
+          const r = await Api.post('protection/audit/ports');
+          toast(`Port denetimi tamamlandı: ${r.total_detected} dinlenen port, ${r.unexpected_count} beklenmeyen servis.`);
+          this.refresh();
+        } catch (err) {
+          alert('Denetim hatası: ' + (err.message || 'Hata'));
+        }
+      });
+
+      $('#prot-audit-secrets-btn')?.addEventListener('click', async () => {
+        const webroot = prompt('Denetlenecek web kök dizinini girin (örn: /usr/local/www/apache24/data veya /var/www/html):', '/usr/local/www');
+        if (!webroot) return;
+        toast('Gizli bilgi sızıntı denetimi başlatıldı (Salt-okunur)…');
+        try {
+          const r = await Api.post('protection/audit/secrets', { webroot });
+          toast(`Sızıntı denetimi tamamlandı: ${r.checked_count} hedef kontrol edildi, ${r.exposed_count} bulgu bulundu.`);
+          this.refresh();
+        } catch (err) {
+          alert('Denetim hatası: ' + (err.message || 'Hata'));
+        }
+      });
+
+      $('#prot-scan-traces-btn')?.addEventListener('click', async () => {
+        toast('Şüpheli iz taraması başlatıldı (CPU/RAM sınırlı)…');
+        try {
+          const r = await Api.post('protection/scan/suspicious-traces', {
+            scan_cron: true,
+            scan_ssh_keys: true,
+            scan_processes: true,
+            scan_webshell: false
+          });
+          toast(`İz taraması tamamlandı: ${r.modules_scanned.join(', ')} tarandı, ${r.total_findings} bulgu kaydedildi.`);
+          this.refresh();
+        } catch (err) {
+          alert('Tarama hatası: ' + (err.message || 'Hata'));
+        }
+      });
+
+      // Add path modal open
+      $('#prot-add-path-btn')?.addEventListener('click', () => {
+        $('#prot-form-add-path')?.reset();
+        $('#prot-modal-add-path')?.showModal();
+      });
+
+      // Add baseline modal open
+      $('#prot-add-baseline-btn')?.addEventListener('click', () => {
+        $('#prot-form-add-baseline')?.reset();
+        $('#prot-modal-add-baseline')?.showModal();
+      });
+
+      // Add exception modal open
+      $('#prot-add-exception-btn')?.addEventListener('click', () => {
+        $('#prot-form-add-exception')?.reset();
+        $('#prot-modal-add-exception')?.showModal();
+      });
+
+      // Add path form submit
+      $('#prot-form-add-path')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const path = $('#prot-new-path').value.trim();
+        const path_type = $('#prot-new-type').value;
+        const is_recursive = $('#prot-new-recursive').checked;
+        const description = $('#prot-new-desc').value.trim();
+        if (!path) return alert('Lütfen geçerli bir yol girin.');
+
+        try {
+          await Api.post('protection/paths/add', { path, path_type, is_recursive, description });
+          $('#prot-modal-add-path')?.close();
+          toast('Korunan yol başarıyla kaydedildi.');
+          this.refresh();
+        } catch (err) {
+          alert('Hata: ' + (err.message || 'Yol kaydedilemedi.'));
+        }
+      });
+
+      // Add baseline form submit
+      $('#prot-form-add-baseline')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const path = $('#prot-base-path').value.trim();
+        const sha256 = $('#prot-base-sha256').value.trim();
+        const size = parseInt($('#prot-base-size').value, 10);
+        const file_type = $('#prot-base-type').value.trim();
+        if (!path || !sha256 || isNaN(size)) return alert('Lütfen tüm zorunlu alanları doldurun.');
+
+        try {
+          await Api.post('integrity/baselines/create', { path, sha256, size, file_type });
+          $('#prot-modal-add-baseline')?.close();
+          toast('Baseline kaydı oluşturuldu (Onay bekliyor).');
+          this.loadBaselines();
+        } catch (err) {
+          alert('Hata: ' + (err.message || 'Baseline oluşturulamadı.'));
+        }
+      });
+
+      // Add exception form submit
+      $('#prot-form-add-exception')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const path = $('#prot-exc-path').value.trim();
+        const is_game_dynamic = $('#prot-exc-isdynamic').checked;
+        const reason = $('#prot-exc-reason').value.trim();
+        if (!path || !reason) return alert('Lütfen yol ve gerekçe alanlarını doldurun.');
+
+        try {
+          await Api.post('integrity/exceptions/add', { path, is_game_dynamic, reason });
+          $('#prot-modal-add-exception')?.close();
+          toast('İstisna kuralı başarıyla eklendi.');
+          this.loadExceptions();
+        } catch (err) {
+          alert('Hata: ' + (err.message || 'İstisna eklenemedi.'));
+        }
+      });
+
+      // Accept risk form submit
+      $('#prot-form-accept')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const finding_id = $('#prot-accept-id').value;
+        const reason = $('#prot-accept-reason').value.trim();
+        const is_game_default = $('#prot-accept-is-gamedefault').checked;
+        if (!reason || reason.length < 5) return alert('Lütfen en az 5 karakterlik geçerli bir kabul gerekçesi girin.');
+
+        try {
+          await Api.post('protection/findings/accept-risk', { finding_id, reason, is_game_default });
+          $('#prot-modal-accept')?.close();
+          toast('Risk kabulü kaydedildi.');
+          this.refresh();
+        } catch (err) {
+          alert('Hata: ' + (err.message || 'İşlem başarısız.'));
+        }
+      });
+
+      // Export report buttons (K7)
+      $('#prot-export-json-btn')?.addEventListener('click', async () => {
+        try {
+          const res = await Api.get('protection/report', { format: 'json' });
+          const blob = new Blob([JSON.stringify(res.report, null, 2)], { type: 'application/json' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `protection-report-${Date.now()}.json`;
+          a.click();
+          URL.revokeObjectURL(url);
+        } catch (e) { alert('Rapor indirilemedi: ' + e.message); }
+      });
+
+      $('#prot-export-csv-btn')?.addEventListener('click', () => {
+        window.location.href = 'api.php?r=protection/report&format=csv';
+      });
+    },
+
+    async refresh() {
+      await Promise.all([this.loadSummary(), this.tab === 'paths' ? this.loadPaths() : (this.tab === 'baselines' ? this.loadBaselines() : (this.tab === 'exceptions' ? this.loadExceptions() : this.loadFindings()))]);
+    },
+
+    async loadSummary() {
+      try {
+        const s = await Api.get('protection/summary');
+        $('#prot-stat-total').textContent = s.total ?? 0;
+        $('#prot-stat-open').textContent = s.open ?? 0;
+        $('#prot-stat-accepted').textContent = s.accepted ?? 0;
+        $('#prot-stat-paths').textContent = s.protected_paths_count ?? 0;
+
+        const navCount = $('#protection-nav-count');
+        if (navCount) {
+          const openCritical = (s.critical || 0) + (s.high || 0);
+          navCount.hidden = openCritical === 0;
+          navCount.textContent = openCritical > 0 ? openCritical : '!';
+        }
+
+        // K7 Explainable Score
+        const sc = await Api.get('protection/score');
+        const badge = $('#prot-score-grade');
+        if (badge) {
+          badge.textContent = `${sc.grade} (${sc.score}/100)`;
+          badge.className = 'badge ' + (sc.score >= 90 ? 'badge--success' : (sc.score >= 75 ? 'badge--info' : (sc.score >= 60 ? 'badge--warn' : 'badge--danger')));
+        }
+        const expl = $('#prot-score-explanation');
+        if (expl) expl.textContent = sc.explanation || '';
+      } catch (err) {
+        console.error('Protection summary error:', err);
+      }
+    },
+
+    async loadFindings() {
+      const tbody = $('#prot-findings-tbody');
+      if (!tbody) return;
+      tbody.innerHTML = '<tr><td colspan="8" class="text-center muted" style="padding:24px;">Bulgular taranıyor…</td></tr>';
+
+      const params = {};
+      const cat = $('#prot-filter-cat')?.value;
+      if (cat) params.category = cat;
+      const sev = $('#prot-filter-sev')?.value;
+      if (sev) params.severity = sev;
+      const status = $('#prot-filter-status')?.value;
+      if (status) params.status = status;
+      if ($('#prot-filter-gamedefault')?.checked) params.is_game_default = 1;
+
+      try {
+        const res = await Api.get('protection/findings', params);
+        const list = res.findings || [];
+        if (!list.length) {
+          tbody.innerHTML = '<tr><td colspan="8" class="text-center muted" style="padding:24px;">Seçili filtrelere uygun bulgu bulunamadı.</td></tr>';
+          return;
+        }
+
+        tbody.innerHTML = list.map(f => {
+          const sevBadge = {
+            critical: 'badge--danger',
+            high: 'badge--danger',
+            medium: 'badge--warn',
+            low: 'badge--info',
+            info: 'badge--muted'
+          }[f.severity] || 'badge--muted';
+
+          const statusBadge = {
+            open: '<span class="badge badge--warn">Açık</span>',
+            accepted: '<span class="badge badge--info">Kabul Edildi</span>',
+            resolved: '<span class="badge badge--success">Çözüldü</span>'
+          }[f.status] || f.status;
+
+          const gameDef = f.is_game_default ? '<span class="badge badge--info" title="Metin2 standart gereksinimi">Oyun Varsayılanı</span>' : '<span class="muted text-xs">—</span>';
+          const dateStr = f.last_seen_at ? new Date(f.last_seen_at * 1000).toLocaleString('tr-TR') : '—';
+
+          return `
+            <tr>
+              <td><span class="badge ${sevBadge}">${esc(f.severity.toUpperCase())}</span></td>
+              <td><span class="muted text-sm">${esc(f.category)}</span></td>
+              <td><strong>${esc(f.title)}</strong><br><small class="muted">${esc(f.check_name)}</small></td>
+              <td><code class="mono text-xs">${esc(f.target_path)}</code></td>
+              <td>${gameDef}</td>
+              <td>${statusBadge}</td>
+              <td><small class="muted">${dateStr}</small></td>
+              <td style="text-align:right;">
+                <div style="display:inline-flex;gap:4px;">
+                  <button class="btn btn--xs btn--secondary" onclick="Prot.showDetail('${esc(f.finding_id)}')">Detay</button>
+                  ${f.status === 'open' && can('protection.manage') ? `<button class="btn btn--xs btn--primary" onclick="Prot.openAccept('${esc(f.finding_id)}', '${esc(f.target_path)}', ${f.is_game_default ? 1 : 0})">Risk Kabul</button>` : ''}
+                </div>
+              </td>
+            </tr>
+          `;
+        }).join('');
+      } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="8" class="text-center text-warn" style="padding:24px;">Hata: ${esc(err.message || 'Bulgular yüklenemedi.')}</td></tr>`;
+      }
+    },
+
+    async loadPaths() {
+      const tbody = $('#prot-paths-tbody');
+      if (!tbody) return;
+      tbody.innerHTML = '<tr><td colspan="6" class="text-center muted" style="padding:24px;">Yollar yükleniyor…</td></tr>';
+
+      try {
+        const res = await Api.get('protection/paths');
+        const paths = res.paths || [];
+        if (!paths.length) {
+          tbody.innerHTML = '<tr><td colspan="6" class="text-center muted" style="padding:24px;">Kayıtlı korunan yol bulunmuyor.</td></tr>';
+          return;
+        }
+
+        tbody.innerHTML = paths.map(p => {
+          const typeLabel = p.path_type === 'directory' ? '<span class="badge badge--info">Dizin</span>' : '<span class="badge badge--muted">Dosya</span>';
+          const recLabel = p.is_recursive ? '<span class="text-success">Evet</span>' : '<span class="muted">Hayır</span>';
+          const dateStr = p.created_at ? new Date(p.created_at * 1000).toLocaleDateString('tr-TR') : '—';
+
+          return `
+            <tr>
+              <td><code class="mono">${esc(p.path)}</code></td>
+              <td>${typeLabel}</td>
+              <td>${recLabel}</td>
+              <td>${esc(p.description || '—')}</td>
+              <td><small class="muted">${dateStr}</small></td>
+              <td style="text-align:right;">
+                ${can('protection.manage') ? `<button class="btn btn--xs btn--danger" onclick="Prot.deletePath(${p.id})">Sil</button>` : '—'}
+              </td>
+            </tr>
+          `;
+        }).join('');
+      } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="6" class="text-center text-warn" style="padding:24px;">Hata: ${esc(err.message || 'Yollar yüklenemedi.')}</td></tr>`;
+      }
+    },
+
+    openAccept(findingId, targetPath, isGameDefault) {
+      $('#prot-accept-id').value = findingId;
+      $('#prot-accept-target').value = targetPath;
+      $('#prot-accept-reason').value = '';
+      $('#prot-accept-is-gamedefault').checked = Boolean(isGameDefault);
+      $('#prot-modal-accept')?.showModal();
+    },
+
+    async showDetail(findingId) {
+      try {
+        const res = await Api.get('protection/finding', { finding_id: findingId });
+        const f = res.finding;
+        if (!f) return alert('Bulgu bulunamadı.');
+
+        $('#prot-detail-title').textContent = f.title || 'Bulgu Detayı';
+        const modalContent = $('#prot-detail-content');
+
+        const historyHtml = (f.audit_history || []).map(h => `
+          <div class="text-xs mb-1" style="border-left:2px solid var(--border);padding-left:8px;">
+            <strong>${esc(h.action)}</strong> (${new Date(h.time * 1000).toLocaleString('tr-TR')})
+            ${h.actor ? `· <em>${esc(h.actor)}</em>` : ''}
+            ${h.reason ? `<br><span class="muted">Gerekçe: ${esc(h.reason)}</span>` : ''}
+            ${h.note ? `<br><span class="muted">Not: ${esc(h.note)}</span>` : ''}
+          </div>
+        `).join('') || '<span class="muted text-xs">Denetim kaydı bulunmuyor.</span>';
+
+        modalContent.innerHTML = `
+          <div class="mb-3">
+            <span class="badge ${f.severity === 'critical' || f.severity === 'high' ? 'badge--danger' : 'badge--warn'}">${esc(f.severity.toUpperCase())}</span>
+            <span class="badge badge--info ml-2">${esc(f.category)}</span>
+            ${f.is_game_default ? '<span class="badge badge--muted ml-2">Oyun Varsayılanı</span>' : ''}
+          </div>
+          <p class="mb-3">${esc(f.message || '')}</p>
+          <div class="mb-3">
+            <label class="label">Hedef Yol</label>
+            <code class="mono text-xs p-1" style="display:block;background:var(--bg-subtle);">${esc(f.target_path)}</code>
+          </div>
+          <div class="mb-3">
+            <label class="label">Güvenlik Kanıtı (Maskeli / Güvenli Görünüm)</label>
+            <pre class="mono text-xs p-2" style="background:var(--bg-subtle);border-radius:4px;max-height:160px;overflow-y:auto;white-space:pre-wrap;">${esc(f.evidence || 'Kanıt verisi mevcut değil.')}</pre>
+          </div>
+          <div class="mb-2">
+            <label class="label">Denetim ve Değişiklik Geçmişi</label>
+            ${historyHtml}
+          </div>
+        `;
+        $('#prot-modal-detail')?.showModal();
+      } catch (err) {
+        alert('Detay yüklenemedi: ' + (err.message || 'Hata'));
+      }
+    },
+
+    async deletePath(id) {
+      if (!confirm('Bu korunan yol kaydını silmek istediğinize emin misiniz?')) return;
+      try {
+        await Api.post('protection/paths/delete', { id });
+        toast('Korunan yol kaydı silindi.');
+        this.refresh();
+      } catch (err) {
+        alert('Hata: ' + (err.message || 'Silinemedi.'));
+      }
+    },
+
+    async loadBaselines() {
+      const tbody = $('#prot-baselines-tbody');
+      if (!tbody) return;
+      tbody.innerHTML = '<tr><td colspan="7" class="text-center muted" style="padding:24px;">Baseline verileri yükleniyor…</td></tr>';
+
+      try {
+        const res = await Api.get('integrity/baselines');
+        const baselines = res.baselines || [];
+        if (!baselines.length) {
+          tbody.innerHTML = '<tr><td colspan="7" class="text-center muted" style="padding:24px;">Kayıtlı baseline bulunmuyor.</td></tr>';
+          return;
+        }
+
+        tbody.innerHTML = baselines.map(b => {
+          const statusBadge = b.status === 'approved'
+            ? '<span class="badge badge--success">Onaylandı</span>'
+            : (b.status === 'pending_approval' ? '<span class="badge badge--warn">Onay Bekliyor</span>' : '<span class="badge badge--muted">Geçersiz</span>');
+
+          return `
+            <tr>
+              <td><code class="mono text-xs">${esc(b.path)}</code></td>
+              <td><code class="mono text-xs" title="${esc(b.sha256)}">${esc(b.sha256.substring(0, 16))}…</code></td>
+              <td>${esc(b.size)} B</td>
+              <td>${statusBadge}</td>
+              <td><small class="muted">${esc(b.created_by)}</small></td>
+              <td><small class="muted">${esc(b.approved_by || '—')}</small></td>
+              <td style="text-align:right;">
+                <div style="display:inline-flex;gap:4px;">
+                  <button class="btn btn--xs btn--secondary" onclick="Prot.verifyPath('${esc(b.path)}')">Doğrula</button>
+                  ${b.status === 'pending_approval' && can('protection.manage') ? `<button class="btn btn--xs btn--primary" onclick="Prot.approveBaseline(${b.id})">Onayla</button>` : ''}
+                </div>
+              </td>
+            </tr>
+          `;
+        }).join('');
+      } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="7" class="text-center text-warn" style="padding:24px;">Hata: ${esc(err.message || 'Baselines yüklenemedi.')}</td></tr>`;
+      }
+    },
+
+    async approveBaseline(id) {
+      if (!confirm('Bu baseline değerini yetkili olarak onaylıyor musunuz?')) return;
+      try {
+        await Api.post('integrity/baselines/approve', { id });
+        toast('Baseline onaylandı.');
+        this.loadBaselines();
+      } catch (err) {
+        alert('Hata: ' + (err.message || 'Onaylanamadı.'));
+      }
+    },
+
+    async verifyPath(path) {
+      toast('Bütünlük doğrulaması başlatıldı…');
+      try {
+        const res = await Api.post('integrity/verify', { path });
+        if (res.status === 'match') {
+          toast(`'${path}' bütünlüğü doğrulandı (Hash eşleşti).`, { type: 'success' });
+        } else if (res.status === 'changed') {
+          toast(`UYARI: '${path}' değişmiş! Kaynak: ${res.change_origin}`, { type: 'danger' });
+        } else if (res.status === 'missing') {
+          toast(`UYARI: '${path}' sunucuda bulunamadı!`, { type: 'danger' });
+        } else {
+          toast(`Durum: ${res.status}`);
+        }
+        this.refresh();
+      } catch (err) {
+        alert('Doğrulama hatası: ' + (err.message || 'Hata'));
+      }
+    },
+
+    async loadExceptions() {
+      const tbody = $('#prot-exceptions-tbody');
+      if (!tbody) return;
+      tbody.innerHTML = '<tr><td colspan="5" class="text-center muted" style="padding:24px;">İstisnalar yükleniyor…</td></tr>';
+
+      try {
+        const res = await Api.get('integrity/exceptions');
+        const list = res.exceptions || [];
+        if (!list.length) {
+          tbody.innerHTML = '<tr><td colspan="5" class="text-center muted" style="padding:24px;">Kayıtlı istisna bulunmuyor.</td></tr>';
+          return;
+        }
+
+        tbody.innerHTML = list.map(e => `
+          <tr>
+            <td><code class="mono text-xs">${esc(e.path)}</code></td>
+            <td>${e.is_game_dynamic ? '<span class="badge badge--info">Dinamik Oyun Dosyası</span>' : '<span class="badge badge--muted">Standart</span>'}</td>
+            <td><span class="text-sm">${esc(e.reason)}</span></td>
+            <td><small class="muted">${esc(e.created_by)}</small></td>
+            <td style="text-align:right;">
+              ${can('protection.manage') ? `<button class="btn btn--xs btn--danger" onclick="Prot.deleteException(${e.id})">Sil</button>` : '—'}
+            </td>
+          </tr>
+        `).join('');
+      } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="5" class="text-center text-warn" style="padding:24px;">Hata: ${esc(err.message || 'İstisnalar yüklenemedi.')}</td></tr>`;
+      }
+    },
+
+    async deleteException(id) {
+      if (!confirm('Bu istisna kuralını silmek istediğinize emin misiniz?')) return;
+      try {
+        await Api.post('integrity/exceptions/delete', { id });
+        toast('İstisna kuralı silindi.');
+        this.loadExceptions();
+      } catch (err) {
+        alert('Hata: ' + (err.message || 'Silinemedi.'));
+      }
+    }
+  };
+  window.Prot = Prot;
 
   /* =====================================================================
      Users (admin)

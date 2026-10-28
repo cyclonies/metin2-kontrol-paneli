@@ -43,9 +43,13 @@ jobs:
             -x "storage/sessions/*" \
             -x "storage/logs/*" \
             -x "storage/tmp/*" \
+            -x "storage/*.sqlite*" \
+            -x "storage/*.db*" \
             -x "storage/update.lock" \
             -x "storage/maintenance.flag" \
+            -x "storage/installed.lock" \
             -x "storage/app.key" \
+            -x "storage/*.key" \
             -x "app/config.local.php" \
             -x ".env*" \
             -x "node_modules/*" \
