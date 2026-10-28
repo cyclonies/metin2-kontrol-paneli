@@ -7,6 +7,7 @@ declare(strict_types=1);
 namespace M2;
 
 use M2\Http\ApiError;
+use Throwable;
 
 /** Start / stop / restart actions and dashboard quick actions. */
 final class Control
@@ -51,18 +52,32 @@ final class Control
         return $result;
     }
 
-    public static function service(Ssh $ssh, string $name, string $action, array $actor): array
+    public static function service(Ssh $ssh, string $name, string $action, array $actor, bool $force = false): array
     {
         $p = Servers::profile($ssh->server);
         $core = null;
         foreach (Profile::cores($p) as $c) {
             if ($c['name'] === $name) {
                 $core = $c;
+                break;
             }
         }
         if ($core === null) {
             throw ApiError::notFound('Servis bulunamadı. Dizin yapısı değişmiş olabilir; sayfayı yenileyin.');
         }
+
+        $tag = 'svc-' . preg_replace('/[^A-Za-z0-9_-]/', '', $core['name']);
+        if (self::isJobRunning($ssh, $tag)) {
+            throw new ApiError('Bu servis için bir işlem zaten yürütülüyor. Lütfen tamamlanmasını bekleyin.', 409, 'job_running');
+        }
+
+        // Bağımlılık kontrolü
+        $status = Status::cached($ssh);
+        $depCheck = self::analyzeDependencies($status['services'] ?? [], $name, $action);
+        if (!$force && !empty($depCheck['blocking'])) {
+            throw new ApiError($depCheck['warning'] ?? 'Bağımlılık hatası', 409, 'dependency_warning', $depCheck);
+        }
+
         $dir = Ssh::q($core['path']);
         $bin = Ssh::q('./' . $core['bin']);
         $coreBin = $core['bin'];
@@ -79,9 +94,331 @@ final class Control
             'restart' => "( $stopCmd ); sleep 5; $startCmd",
             default => throw ApiError::validation('action', 'Geçersiz işlem.'),
         };
-        $job = self::background($ssh, $cmd, 'svc-' . preg_replace('/[^A-Za-z0-9_-]/', '', $core['name']));
+        $job = self::background($ssh, $cmd, $tag);
         Audit::log('service.' . $action, $actor, $core['name']);
-        return ['job' => $job];
+
+        if ($action === 'start' || $action === 'restart') {
+            Events::resolveOpen(Events::TYPE_SERVICE_DOWN, $core['name'], "Servis manuel {$action} işlemi ile başlatıldı");
+        }
+
+        return ['job' => $job, 'warnings' => $depCheck['warnings'] ?? []];
+    }
+
+    /**
+     * Arka plan görevinin hala sürüp sürmediğini denetler (aynı anda mükerrer tıklamayı önler).
+     */
+    public static function isJobRunning(Ssh $ssh, string $tag): bool
+    {
+        $log = self::logPath($ssh, $tag);
+        $cmd = 'if [ -f ' . Ssh::q($log) . ' ]; then '
+            . 'if tail -n 2 ' . Ssh::q($log) . ' 2>/dev/null | grep -F "tamamlandı" >/dev/null; then echo "DONE"; '
+            . 'elif pgrep -f ' . Ssh::q($tag . '.log') . ' >/dev/null 2>&1; then echo "RUNNING"; '
+            . 'else echo "DONE"; fi; '
+            . 'else echo "NOT_RUNNING"; fi';
+        try {
+            $res = $ssh->run($cmd, 5);
+            return trim($res['out']) === 'RUNNING';
+        } catch (Throwable) {
+            return false;
+        }
+    }
+
+    /**
+     * Üç katmanlı CH/Servis sağlık analizi (Saf/Pure fonksiyon, fixture testlerine uygun).
+     *
+     * Katman 1: Process çalışıyor mu (PID, CPU, RAM)
+     * Katman 2: Port dinliyor mu (Port, listening state, PID eşleşmesi)
+     * Katman 3: Uygulama seviyesi sağlık (Crash/core varlığı, syserr hataları, uptime)
+     *
+     * @param array<string, mixed> $core
+     * @param array<string, mixed>|null $procInfo
+     * @param array<int, array{pid: int, comm: string}> $listeningPorts
+     * @param array<int, array<string, mixed>> $crashes
+     */
+    public static function evaluateThreeLayers(
+        array $core,
+        ?array $procInfo,
+        array $listeningPorts,
+        array $crashes = [],
+        ?string $syserrTail = null
+    ): array {
+        // 1. Process Katmanı
+        $procAlive = $procInfo !== null && !empty($procInfo['pid']);
+        $pid = $procAlive ? (int) $procInfo['pid'] : null;
+        $layerProcess = [
+            'alive' => $procAlive,
+            'pid' => $pid,
+            'cpu' => $procAlive ? (float) ($procInfo['cpu'] ?? 0) : null,
+            'mem_mb' => $procAlive ? (float) ($procInfo['mem_mb'] ?? (round(($procInfo['rss_kb'] ?? 0) / 1024, 1))) : null,
+            'uptime' => $procAlive ? ($procInfo['uptime'] ?? null) : null,
+        ];
+
+        // 2. Port Katmanı
+        $port = isset($core['port']) && is_numeric($core['port']) ? (int) $core['port'] : null;
+        $portListening = false;
+        $matchedPid = null;
+        if ($port !== null && isset($listeningPorts[$port])) {
+            $portListening = true;
+            $matchedPid = $listeningPorts[$port]['pid'] ?? null;
+        }
+        $layerPort = [
+            'required' => $port !== null,
+            'port' => $port,
+            'listening' => $portListening,
+            'matched_pid' => $matchedPid,
+        ];
+
+        // 3. Uygulama Katmanı
+        $coreDir = rtrim((string) ($core['path'] ?? ''), '/');
+        $matchingCrashes = [];
+        $now = time();
+        foreach ($crashes as $cr) {
+            $crPath = (string) ($cr['path'] ?? '');
+            $crDir = rtrim(dirname($crPath), '/');
+            if ($crDir === $coreDir || str_contains($crPath, $coreDir)) {
+                $matchingCrashes[] = $cr;
+            }
+        }
+
+        $recentCrash = null;
+        foreach ($matchingCrashes as $cr) {
+            $mtime = (int) ($cr['mtime'] ?? 0);
+            if ($mtime > $now - 86400) { // Son 24 saat
+                $recentCrash = $cr;
+                break;
+            }
+        }
+
+        $syserrErrors = false;
+        if ($syserrTail !== null && $syserrTail !== '') {
+            if (preg_match('/(?i)\b(fatal|segfault|assertion|error|critical|abort)\b/', $syserrTail)) {
+                $syserrErrors = true;
+            }
+        }
+
+        $appStatus = 'healthy';
+        if ($recentCrash !== null) {
+            $appStatus = 'critical';
+        } elseif ($syserrErrors) {
+            $appStatus = 'degraded';
+        }
+
+        $layerApp = [
+            'status' => $appStatus,
+            'has_crash' => $recentCrash !== null,
+            'crash_count' => count($matchingCrashes),
+            'recent_crash' => $recentCrash,
+            'syserr_errors' => $syserrErrors,
+            'syserr_preview' => $syserrTail ? mb_substr(trim($syserrTail), -300) : null,
+        ];
+
+        // Genel Sağlık Durumu
+        $overall = match (true) {
+            !$procAlive && !$portListening => 'stopped',
+            $procAlive && ($port === null || $portListening) && $appStatus === 'healthy' => 'healthy',
+            $procAlive && ($port === null || $portListening) && ($appStatus === 'degraded' || $appStatus === 'critical') => 'degraded',
+            default => 'desync', // Süreç var ama port dinlemiyor, veya port açık ama süreç yok
+        };
+
+        return [
+            'process' => $layerProcess,
+            'port' => $layerPort,
+            'app' => $layerApp,
+            'overall' => $overall,
+        ];
+    }
+
+    /**
+     * Bağımlılık sıralaması ve risk analizini yapar.
+     *
+     * @param array<int, array<string, mixed>> $services
+     */
+    public static function analyzeDependencies(array $services, string $targetName, string $action): array
+    {
+        $dbRunning = false;
+        $authRunning = false;
+        $runningCores = [];
+
+        foreach ($services as $s) {
+            $name = (string) ($s['name'] ?? '');
+            $status = (string) ($s['status'] ?? 'stopped');
+            $kind = (string) ($s['kind'] ?? '');
+
+            if ($status === 'running') {
+                $runningCores[] = $name;
+                if ($name === 'db' || $kind === 'db') {
+                    $dbRunning = true;
+                }
+                if ($name === 'auth' || $kind === 'auth') {
+                    $authRunning = true;
+                }
+            }
+        }
+
+        $targetKind = 'game';
+        if ($targetName === 'db' || str_contains($targetName, 'db')) {
+            $targetKind = 'db';
+        } elseif ($targetName === 'auth' || str_contains($targetName, 'auth')) {
+            $targetKind = 'auth';
+        }
+
+        $blocking = false;
+        $warnings = [];
+
+        if ($action === 'start') {
+            if ($targetKind !== 'db' && !$dbRunning) {
+                $blocking = true;
+                $warnings[] = "Veritabanı (DB) servisi çalışmıyor. '{$targetName}' başlatılmadan önce DB servisinin başlatılması zorunludur.";
+            }
+            if ($targetKind === 'game' && !$authRunning) {
+                $warnings[] = "Giriş (Auth) servisi çalışmıyor. Oyuncular kanallara giriş yapamayabilir.";
+            }
+        } elseif ($action === 'stop') {
+            if ($targetKind === 'db') {
+                $dependents = array_filter($runningCores, static fn($n) => $n !== 'db');
+                if (!empty($dependents)) {
+                    $warnings[] = "DB servisi durdurulursa çalışan " . count($dependents) . " servis (" . implode(', ', array_slice($dependents, 0, 5)) . ") veri yazamaz ve kilitlenebilir.";
+                }
+            }
+        }
+
+        return [
+            'can_proceed' => !$blocking,
+            'blocking' => $blocking,
+            'warning' => !empty($warnings) ? implode(' ', $warnings) : null,
+            'warnings' => $warnings,
+            'db_running' => $dbRunning,
+            'auth_running' => $authRunning,
+        ];
+    }
+
+    /**
+     * Tüm CH'lerin ve servislerin 3 katmanlı sağlık haritasını döner.
+     */
+    public static function healthMap(Ssh $ssh): array
+    {
+        $p = Servers::profile($ssh->server);
+        $cores = Profile::cores($p);
+        $status = Status::cached($ssh);
+        $crashes = Operations::crashList($ssh);
+
+        $listeningPorts = [];
+        $servicesByName = [];
+        foreach ($status['services'] ?? [] as $s) {
+            $servicesByName[$s['name']] = $s;
+            if (!empty($s['port']) && ($s['status'] ?? '') === 'running') {
+                $listeningPorts[(int) $s['port']] = ['pid' => (int) ($s['pid'] ?? 0), 'comm' => $s['bin'] ?? 'game'];
+            }
+        }
+
+        $channels = [];
+        $allCoresHealth = [];
+
+        foreach ($cores as $c) {
+            $name = $c['name'];
+            $sInfo = $servicesByName[$name] ?? null;
+            $health = self::evaluateThreeLayers($c, $sInfo, $listeningPorts, $crashes);
+
+            // Kanal grubunu belirle (örn. ch1_core1 -> ch1, auth -> auth, db -> db)
+            $chKey = 'general';
+            if ($c['kind'] === 'db') {
+                $chKey = 'DB';
+            } elseif ($c['kind'] === 'auth') {
+                $chKey = 'Auth';
+            } elseif (preg_match('/(ch(?:annel)?[0-9]+)/i', $name, $m)) {
+                $chKey = strtoupper($m[1]);
+            } elseif (preg_match('/(game[0-9]*)/i', $name, $m)) {
+                $chKey = strtoupper($m[1]);
+            }
+
+            $channels[$chKey][] = [
+                'core' => $c,
+                'health' => $health,
+            ];
+            $allCoresHealth[$name] = $health;
+        }
+
+        // Kanal bazlı özet durumlar
+        $channelSummaries = [];
+        foreach ($channels as $key => $items) {
+            $overallStates = array_column(array_column($items, 'health'), 'overall');
+            $chState = 'healthy';
+            if (in_array('desync', $overallStates, true) || in_array('degraded', $overallStates, true)) {
+                $chState = 'degraded';
+            } elseif (in_array('stopped', $overallStates, true)) {
+                $chState = count(array_filter($overallStates, fn($s) => $s === 'stopped')) === count($overallStates) ? 'stopped' : 'partial';
+            }
+
+            $channelSummaries[$key] = [
+                'name' => $key,
+                'state' => $chState,
+                'cores' => $items,
+                'total_cores' => count($items),
+            ];
+        }
+
+        return [
+            'checked_at' => $status['checked_at'] ?? time(),
+            'channels' => $channelSummaries,
+            'cores' => $allCoresHealth,
+            'crashes_total' => count($crashes),
+            'summary' => $status['summary'] ?? [],
+        ];
+    }
+
+    /**
+     * Tek bir servis için detaylı servis kartı bilgilerini döner.
+     */
+    public static function serviceCard(Ssh $ssh, string $name): array
+    {
+        $p = Servers::profile($ssh->server);
+        $target = null;
+        foreach (Profile::cores($p) as $c) {
+            if ($c['name'] === $name) {
+                $target = $c;
+                break;
+            }
+        }
+        if ($target === null) {
+            throw ApiError::notFound("Servis bulunamadı: {$name}");
+        }
+
+        $healthMap = self::healthMap($ssh);
+        $health = $healthMap['cores'][$name] ?? null;
+
+        // Son syserr log satırları
+        $syserrTail = null;
+        try {
+            $syserrPath = $target['path'] . '/syserr';
+            $res = $ssh->run("tail -n 20 " . Ssh::q($syserrPath) . " 2>/dev/null", 5);
+            $syserrTail = trim($res['out']);
+        } catch (Throwable) {
+            // ignore
+        }
+
+        // Audit geçmişi
+        $auditHistory = [];
+        if (Db::configured()) {
+            try {
+                $auditHistory = Db::all(
+                    'SELECT action, username, created_at, meta FROM audit WHERE target = ? ORDER BY id DESC LIMIT 10',
+                    [$name]
+                );
+            } catch (Throwable) {
+                // ignore
+            }
+        }
+
+        $status = Status::cached($ssh);
+        $depAnalysis = self::analyzeDependencies($status['services'] ?? [], $name, 'start');
+
+        return [
+            'core' => $target,
+            'health' => $health,
+            'dependencies' => $depAnalysis,
+            'syserr_tail' => $syserrTail,
+            'audit_history' => $auditHistory,
+        ];
     }
 
     public static function quick(Ssh $ssh, string $id, array $actor): array

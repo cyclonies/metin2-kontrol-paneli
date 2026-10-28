@@ -397,7 +397,17 @@ final class Api
             }],
             'POST control/service' => ['perm' => 'server.control', 'fn' => function (array $u) use ($in) {
                 $i = $in();
-                return Control::service(Ssh::connect(null, null, $u), $i->str('name', 1, 128, 'Servis'), $i->enum('action', Control::SERVICE_ACTIONS, 'İşlem'), $u);
+                return Control::service(
+                    Ssh::connect(null, null, $u),
+                    $i->str('name', 1, 128, 'Servis'),
+                    $i->enum('action', Control::SERVICE_ACTIONS, 'İşlem'),
+                    $u,
+                    $i->bool('force')
+                );
+            }],
+            'GET control/health-map' => ['perm' => 'dashboard', 'fn' => fn(array $u) => Control::healthMap(Ssh::connect(null, null, $u))],
+            'GET control/service-card' => ['perm' => 'dashboard', 'fn' => function (array $u) use ($q) {
+                return Control::serviceCard(Ssh::connect(null, null, $u), $q()->str('name', 1, 128, 'Servis'));
             }],
             'POST control/quick' => ['perm' => 'server.control', 'fn' => function (array $u) use ($in) {
                 return Control::quick(Ssh::connect(null, null, $u), $in()->enum('id', Control::QUICK_ACTIONS, 'İşlem'), $u);
