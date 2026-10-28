@@ -5520,7 +5520,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
       const tokHint = $('#upd-token-hint');
       if (tokHint) tokHint.textContent = s.has_token ? 'Kayıtlı token mevcut. Değiştirmek için “Token’ı Değiştir” butonunu kullanın.' : 'Özel (private) depolar veya API istek limitini artırmak için PAT girin.';
-      if (form.elements.auto_check) form.elements.auto_check.checked = !!s.auto_check;
+      const autoCheckEl = $('#upd-auto-check') || form.elements.auto_check;
+      if (autoCheckEl) autoCheckEl.checked = !!s.auto_check;
 
       this.renderCheckResult(c);
       this.renderBackups(d.backups || []);
@@ -5529,7 +5530,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     renderCheckResult(c) {
       const badge = $('#upd-status-badge');
       const latestVerEl = $('#upd-latest-ver');
-      const applyBtn = $('#upd-btn-apply');
+      const applyBtn = $('#upd-btn-apply') || $('#upd-btn-install');
       const notesBox = $('#upd-release-notes-box');
       const connVal = $('#upd-metric-conn-val');
       const connSub = $('#upd-metric-conn-sub');
@@ -5880,15 +5881,19 @@ document.addEventListener('DOMContentLoaded', async () => {
     const f = gForm.elements;
     await withLoading($('button[type=submit]', gForm), async () => {
       try {
-        await Api.post('settings/google', { enabled: f.enabled.checked, client_id: f.client_id.value, client_secret: f.client_secret.value });
-        toast(f.enabled.checked ? 'Google ile giriş açıldı. Giriş sayfasında “Google ile giriş yap” butonu görünecek.' : 'Google giriş ayarları kaydedildi.', { type: 'success' });
+        await Api.post('settings/google', {
+          enabled: f.enabled ? f.enabled.checked : false,
+          client_id: f.client_id ? f.client_id.value : '',
+          client_secret: f.client_secret ? f.client_secret.value : ''
+        });
+        toast(f.enabled?.checked ? 'Google ile giriş açıldı. Giriş sayfasında “Google ile giriş yap” butonu görünecek.' : 'Google giriş ayarları kaydedildi.', { type: 'success' });
         const s = await Api.get('settings');
         Settings.data = s;
         Settings.fillGoogle();
       } catch (err) { if (!showFieldError(gForm, err)) fail(err); }
     });
   });
-  const catForm = $('#set-catalog');
+  const catForm = $('#set-catalog-form') || $('#set-catalog');
   if (catForm) bindFieldErrorReset(catForm);
   const showCatalog = st => {
     const box = $('#cat-status');
@@ -5907,8 +5912,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!catForm) return;
     try {
       const r = await Api.get('catalog');
-      catForm.elements.enabled.checked = r.catalog.enabled;
-      catForm.elements.url.value = (r.catalog.url && !r.catalog.url.includes('Yerel')) ? r.catalog.url : '';
+      if (catForm.elements?.enabled) catForm.elements.enabled.checked = r.catalog.enabled;
+      if (catForm.elements?.url) catForm.elements.url.value = (r.catalog.url && !r.catalog.url.includes('Yerel')) ? r.catalog.url : '';
       showCatalog(r.catalog);
     } catch (e) { fail(e); }
   };
@@ -5917,7 +5922,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     clearFieldErrors(catForm);
     await withLoading($('button[type=submit]', catForm), async () => {
       try {
-        const r = await Api.post('settings/catalog', { enabled: catForm.elements.enabled.checked, url: catForm.elements.url.value.trim() });
+        const r = await Api.post('settings/catalog', {
+          enabled: catForm.elements?.enabled ? catForm.elements.enabled.checked : true,
+          url: catForm.elements?.url ? catForm.elements.url.value.trim() : ''
+        });
         showCatalog(r.catalog);
         toast(r.catalog.source === 'remote' ? 'Katalog güncellendi.' : 'Kaydedildi; yerleşik katalog kullanılıyor.', { type: r.catalog.source === 'remote' || !r.catalog.enabled ? 'success' : 'warning' });
         Pkgs.data = null;
@@ -5990,12 +5998,13 @@ document.addEventListener('DOMContentLoaded', async () => {
       await withLoading($('#upd-btn-save'), async () => {
         try {
           const f = updForm.elements;
+          const autoCheckEl = $('#upd-auto-check') || f.auto_check;
           const r = await Api.post('settings/updates/save', {
-            owner: f.owner.value.trim(),
-            repo: f.repo.value.trim(),
-            channel: f.channel.value,
-            token: f.token.value.trim(),
-            auto_check: f.auto_check.checked,
+            owner: f.owner ? f.owner.value.trim() : '',
+            repo: f.repo ? f.repo.value.trim() : '',
+            channel: f.channel ? f.channel.value : 'stable',
+            token: f.token ? f.token.value.trim() : '',
+            auto_check: autoCheckEl ? autoCheckEl.checked : true,
           });
           Settings.updatesData.settings = r.settings;
           Settings.updatesData.check = r.check;
@@ -6005,7 +6014,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       });
     });
 
-    $('#upd-btn-check')?.addEventListener('click', async e => {
+    ($('#upd-btn-check') || $('#upd-btn-check-now'))?.addEventListener('click', async e => {
       await withLoading(e.currentTarget, async () => {
         try {
           const r = await Api.post('settings/updates/check', {});
@@ -6016,13 +6025,13 @@ document.addEventListener('DOMContentLoaded', async () => {
       });
     });
 
-    $('#upd-btn-test')?.addEventListener('click', async e => {
+    ($('#upd-btn-test') || $('#upd-btn-test-conn'))?.addEventListener('click', async e => {
       const resBox = $('#upd-test-result');
       if (resBox) resBox.hidden = true;
       const f = updForm.elements;
-      const owner = f.owner.value.trim();
-      const repo = f.repo.value.trim();
-      const token = f.token.value.trim();
+      const owner = f.owner ? f.owner.value.trim() : ($('#upd-owner')?.value.trim() || '');
+      const repo = f.repo ? f.repo.value.trim() : ($('#upd-repo')?.value.trim() || '');
+      const token = f.token ? f.token.value.trim() : ($('#upd-token')?.value.trim() || '');
       const hasSavedToken = Settings.updatesData?.settings?.has_token;
 
       if (!owner && !repo && !token && !hasSavedToken) {
@@ -6108,7 +6117,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       });
     });
 
-    $('#upd-btn-apply')?.addEventListener('click', async e => {
+    ($('#upd-btn-apply') || $('#upd-btn-install'))?.addEventListener('click', async e => {
       const c = Settings.updatesData?.check;
       if (!c || !c.has_update) return;
       const ok = await dialog({
@@ -6178,10 +6187,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
 
     /* Token Eye & Change Handlers */
-    $('#upd-token-eye')?.addEventListener('click', () => {
+    ($('#upd-token-eye') || $('#upd-token-toggle-btn'))?.addEventListener('click', () => {
       const input = $('#upd-token');
       if (!input) return;
       input.type = input.type === 'password' ? 'text' : 'password';
+      const span = $('#upd-token-toggle-btn span');
+      if (span) span.textContent = input.type === 'password' ? 'Göster' : 'Gizle';
     });
     $('#upd-token-change-btn')?.addEventListener('click', () => {
       const input = $('#upd-token');

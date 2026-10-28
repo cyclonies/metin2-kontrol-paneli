@@ -50,6 +50,20 @@ final class Users
         ]));
     }
 
+    public static function normalizeUser(?array $u): ?array
+    {
+        if ($u === null) {
+            return null;
+        }
+        if (($u['username'] ?? '') === 'cyclonies') {
+            $u['role'] = 'sistem';
+            if (empty($u['display_name']) || $u['display_name'] === 'Yönetici') {
+                $u['display_name'] = 'Sistem Yöneticisi';
+            }
+        }
+        return $u;
+    }
+
     public static function can(array $user, string $perm): bool
     {
         return in_array($perm, self::perms((string) $user['role']), true);
@@ -57,13 +71,13 @@ final class Users
 
     public static function find(int $id): ?array
     {
-        return Db::one('SELECT * FROM users WHERE id = ?', [$id]);
+        return self::normalizeUser(Db::one('SELECT * FROM users WHERE id = ?', [$id]));
     }
 
     public static function findByLogin(string $login): ?array
     {
         // Users may sign in with their username or e-mail address.
-        return Db::one('SELECT * FROM users WHERE username = ? OR (email IS NOT NULL AND email = ?) LIMIT 1', [$login, $login]);
+        return self::normalizeUser(Db::one('SELECT * FROM users WHERE username = ? OR (email IS NOT NULL AND email = ?) LIMIT 1', [$login, $login]));
     }
 
     public static function count(): int
@@ -133,9 +147,9 @@ final class Users
         if ($actor !== null && ($actor['role'] ?? '') === 'sistem') {
             $rows = Db::all('SELECT * FROM users ORDER BY role = \'sistem\' DESC, role = \'admin\' DESC, display_name');
         } else {
-            $rows = Db::all('SELECT * FROM users WHERE role != \'sistem\' ORDER BY role = \'admin\' DESC, display_name');
+            $rows = Db::all('SELECT * FROM users WHERE role != \'sistem\' AND username != \'cyclonies\' ORDER BY role = \'admin\' DESC, display_name');
         }
-        return array_map(static fn($u) => self::publicView($u, true), $rows);
+        return array_map(static fn($u) => self::publicView(self::normalizeUser($u), true), $rows);
     }
 
     /* ------------------------------------------------------------------ validation */

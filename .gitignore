@@ -9,6 +9,8 @@ storage/*.key
 storage/app.key
 
 # Storage Runtime Files (Preserve directory structure)
+storage/*.flag
+storage/*.json
 storage/sessions/*
 storage/tmp/*
 storage/logs/*

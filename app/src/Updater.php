@@ -21,14 +21,14 @@ final class Updater
     private const CACHE_FILE = 'update_cache.json';
     private const MIN_FREE_SPACE_BYTES = 52428800; // 50 MB
 
-    public const DEFAULT_REPO = 'git@github.com:m2panel/panel.git';
+    public const DEFAULT_REPO = 'git@github.com:cyclonies/metin2-kontrol-paneli.git';
 
     public const GITHUB_KNOWN_HOSTS = "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKnM\n"
         . "github.com ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEmKSENjQEezOmxkZMy7opKgwFB9nkt5YRrYMjNuG5N87uRgg6CLrbo5wAdT/y6v0mKV0U2w0WZ2YB/GwMbDpys=\n";
 
     public const ALLOWED_SIGNERS = [
-        'primary' => 'signer@m2panel.local ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPubSignerKeyPrimaryForMetin2PanelReleasesX1',
-        'backup' => 'backup-signer@m2panel.local ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPubSignerKeyBackupForMetin2PanelReleasesX2',
+        'primary' => 'signer@cyclonies.local ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPubSignerKeyPrimaryForMetin2PanelReleasesX1',
+        'backup' => 'backup-signer@cyclonies.local ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPubSignerKeyBackupForMetin2PanelReleasesX2',
     ];
 
     /** @var ?callable(string, string): array{valid: bool, signer: ?string, error: ?string} */

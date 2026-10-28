@@ -1648,7 +1648,7 @@ $e = [Page::class, 'e'];
                       <label class="label" for="upd-owner">GitHub Kullanıcı / Organizasyon</label>
                       <div class="input-with-icon">
                         <span class="input-icon-left"><i data-i="user"></i></span>
-                        <input class="input mono" id="upd-owner" name="owner" placeholder="Örn: metin2-dev" maxlength="64">
+                        <input class="input mono" id="upd-owner" name="owner" placeholder="cyclonies" value="cyclonies" maxlength="64">
                       </div>
                       <p class="field__error" hidden></p>
                     </div>
@@ -1657,7 +1657,7 @@ $e = [Page::class, 'e'];
                       <label class="label" for="upd-repo">Depo Adı (Repository)</label>
                       <div class="input-with-icon">
                         <span class="input-icon-left"><i data-i="layers"></i></span>
-                        <input class="input mono" id="upd-repo" name="repo" placeholder="Örn: server-panel" maxlength="64">
+                        <input class="input mono" id="upd-repo" name="repo" placeholder="metin2-kontrol-paneli" value="metin2-kontrol-paneli" maxlength="64">
                       </div>
                       <p class="field__error" hidden></p>
                     </div>

@@ -27,8 +27,8 @@ final class Settings
         'catalog_url' => '',            // '' = yerel katalog (app/catalog.json) veya kendi API adresiniz
         'custom_catalog' => [],         // the owner's own packages and tools
         'watchdog_enabled' => false,    // auto-restarts crashed/stopped cores
-        'github_owner' => '',           // GitHub repository owner / organization
-        'github_repo' => '',            // GitHub repository name
+        'github_owner' => 'cyclonies',           // GitHub repository owner / organization
+        'github_repo' => 'metin2-kontrol-paneli', // GitHub repository name
         'github_channel' => 'stable',   // 'stable' or 'beta'
         'github_token' => '',           // Personal access token for private repos / higher rate limit (encrypted)
         'github_auto_check' => true,    // Periodically check for updates
