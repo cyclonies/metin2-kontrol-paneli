@@ -702,7 +702,6 @@ final class Api
                 'check' => Updater::check(false),
                 'history' => Updater::getHistory(),
                 'backups' => Updater::getBackups(),
-                'integrity' => Integrity::check(),
             ]],
             'POST settings/updates/save' => ['perm' => 'settings.manage', 'fn' => function (array $u) {
                 Updater::saveSettings(Request::body());
@@ -735,16 +734,6 @@ final class Api
             'GET settings/updates/logs' => ['perm' => 'settings.manage', 'fn' => fn() => [
                 'logs' => Updater::getLogs(200),
             ]],
-            'GET system/integrity' => ['perm' => 'settings.manage', 'fn' => fn() => [
-                'integrity' => Integrity::check(),
-            ]],
-            'POST system/integrity/generate' => ['perm' => 'settings.manage', 'fn' => function (array $u) {
-                $manifest = Integrity::generateManifest();
-                $path = dirname(__DIR__) . '/manifest.json';
-                file_put_contents($path, json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
-                Audit::log('integrity.generated', $u, 'Manifest yenilendi');
-                return ['integrity' => Integrity::check()];
-            }],
 
             'POST terminal/mysql' => ['perm' => 'terminal', 'fn' => fn(array $u) => Mysql::prepare(Ssh::connect(null, null, $u), $u)],
             'POST terminal/open' => ['perm' => 'terminal', 'fn' => function (array $u) use ($in) {
@@ -802,7 +791,7 @@ final class Api
             'POST ops/watchdog/tick' => ['perm' => 'server.control', 'fn' => fn(array $u) => Operations::watchdogTick(Ssh::connect(null, null, $u), $u)],
             'POST ops/watchdog/toggle' => ['perm' => 'server.control', 'fn' => function (array $u) use ($in) {
                 $en = $in()->bool('enabled');
-                Settings::set('watchdog_enabled', $en ? '1' : '0');
+                Settings::set(['watchdog_enabled' => $en ? '1' : '0']);
                 Audit::log('watchdog.toggle', $u, $en ? 'enabled' : 'disabled');
                 return ['enabled' => $en];
             }],

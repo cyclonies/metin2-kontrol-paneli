@@ -873,7 +873,7 @@ SH;
 
     /**
      * Installs a built binary over every real file the services of that kind run. The old file is
-     * kept as <name>.bak-<date>, the new one gets mode 777 (like the usual start scripts do), the
+     * kept as <name>.bak-<date>, the new one gets mode 755 (like the usual start scripts do), the
      * swap is atomic (running processes keep the old copy until restart) and the result is
      * verified with md5.
      */
@@ -906,7 +906,7 @@ SH;
                 . "if [ -d \"\$(dirname \"\$real\")\" ]; then\n"
                 . "  old=''; skip=''; if [ -f \"\$real\" ]; then old=\$(sum \"\$real\"); cp -p \"\$real\" \"\$real.bak-\$stamp\" || { echo \"@@ERR yedek alınamadı: \$real\"; skip=1; }; fi\n"
                 . "  if [ -n \"\$skip\" ]; then :\n"
-                . "  elif cp $a \"\$real.new\" && chmod 777 \"\$real.new\" && mv -f \"\$real.new\" \"\$real\"; then\n"
+                . "  elif cp $a \"\$real.new\" && chmod 755 \"\$real.new\" && mv -f \"\$real.new\" \"\$real\"; then\n"
                 . "    now=\$(sum \"\$real\"); [ \"\$now\" = \"\$new\" ] && echo \"@@DONE \$real|\$old|\$now|\$real.bak-\$stamp\" || echo \"@@ERR doğrulama başarısız (md5 farklı): \$real\"\n"
                 . "  else echo \"@@ERR kopyalanamadı: \$real\"; fi\n"
                 . "else echo \"@@ERR klasör yok: \$real\"; fi\n";
@@ -919,7 +919,7 @@ SH;
             }
         }
         if ($links) {
-            $script .= 'chmod 777 ' . implode(' ', $links) . " 2>/dev/null; true\n";
+            $script .= 'chmod 755 ' . implode(' ', $links) . " 2>/dev/null; true\n";
         }
         $out = $ssh->run($script, 180)['out'];
         $installed = [];

@@ -920,12 +920,11 @@ final class Updater
             self::log("Migrationlar başarıyla tamamlandı.");
 
             // 10. Sağlık Kontrolü (Post-update Health Check)
-            self::log("Güncelleme sonrası sağlık ve bütünlük testi yapılıyor...");
-            $health = Integrity::check();
-            if ($health['manifest_present'] && !$health['ok']) {
-                throw new RuntimeException("Bütünlük testi başarısız oldu: Çekirdek dosya uyuşmazlığı tespit edildi.");
+            self::log("Güncelleme sonrası sağlık kontrolü yapılıyor...");
+            if (!is_file(dirname(__DIR__, 2) . '/index.php') || !is_file(dirname(__DIR__, 2) . '/panel.php')) {
+                throw new RuntimeException("Güncelleme sonrası temel dosyalar doğrulanamadı.");
             }
-            self::log("Sağlık ve bütünlük testi BAŞARILI.");
+            self::log("Sağlık kontrolü BAŞARILI.");
 
             // 11. Başarı Kaydı
             self::recordHistory(Brand::VERSION, $targetVersion, 'success', $actorName, basename($backupArchive), null);

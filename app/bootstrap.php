@@ -56,6 +56,3 @@ if (is_file(Config::storage('maintenance.flag')) && PHP_SAPI !== 'cli') {
         exit('<!doctype html><html lang="tr"><head><meta charset="utf-8"><title>Bakım Modu · Kontrol Merkezi</title><style>body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;background:#0b0f17;color:#f3f4f6;text-align:center;}h1{margin-bottom:12px;font-size:24px;}p{color:#9ca3af;font-size:15px;}</style></head><body><div><h1>Sistem Güncelleniyor</h1><p>Kontrol Merkezi şu anda güncellenmektedir. Lütfen birkaç saniye sonra sayfayı yenileyin.</p></div></body></html>');
     }
 }
-
-// Dosya bütünlük koruması (manifest varsa denetler)
-M2\Integrity::guard();

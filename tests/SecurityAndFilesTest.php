@@ -56,4 +56,26 @@ final class SecurityAndFilesTest extends TestCase
         $this->expectException(ApiError::class);
         Operations::normalizeDiffPath('/usr/game_other/file.txt', $root);
     }
+
+    public function testBuildDeployScriptUsesSecureChmod755Not777(): void
+    {
+        $buildSrc = (string) file_get_contents(dirname(__DIR__) . '/app/src/Build.php');
+        $this->assertStringNotContainsString('chmod 777', $buildSrc, 'Build deploy script must use chmod 755 instead of 777');
+        $this->assertStringContainsString('chmod 755', $buildSrc, 'Build deploy script must use chmod 755');
+    }
+
+    public function testWatchdogToggleRouteCallsSettingsSetWithArray(): void
+    {
+        $apiSrc = (string) file_get_contents(dirname(__DIR__) . '/app/src/Api.php');
+        $this->assertStringContainsString("Settings::set(['watchdog_enabled' =>", $apiSrc, 'Watchdog toggle route must pass array to Settings::set');
+    }
+
+    public function testNoForbiddenLegacyReferencesInApp(): void
+    {
+        $appFiles = glob(dirname(__DIR__) . '/app/src/*.php') ?: [];
+        foreach ($appFiles as $file) {
+            $content = (string) file_get_contents($file);
+            $this->assertDoesNotMatchRegularExpression('/\b(onur|ergat|erğat|turkmmo|KEY_FP|release\.sig)\b/ui', $content, "Legacy reference found in $file");
+        }
+    }
 }

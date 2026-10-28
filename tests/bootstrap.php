@@ -41,8 +41,14 @@ if (!class_exists(\PHPUnit\Framework\TestCase::class)) {
             public static function assertStringContainsString(string $needle, string $haystack, string $message = ""): void {
                 if (!str_contains($haystack, $needle)) throw new AssertionFailedError($message ?: "String does not contain needle");
             }
+            public static function assertStringNotContainsString(string $needle, string $haystack, string $message = ""): void {
+                if (str_contains($haystack, $needle)) throw new AssertionFailedError($message ?: "String contains needle");
+            }
             public static function assertMatchesRegularExpression(string $pattern, string $string, string $message = ""): void {
                 if (!preg_match($pattern, $string)) throw new AssertionFailedError($message ?: "Pattern does not match");
+            }
+            public static function assertDoesNotMatchRegularExpression(string $pattern, string $string, string $message = ""): void {
+                if (preg_match($pattern, $string)) throw new AssertionFailedError($message ?: "Pattern matches string");
             }
             public static function assertNotNull(mixed $actual, string $message = ""): void {
                 if ($actual === null) throw new AssertionFailedError($message ?: "Value is null");

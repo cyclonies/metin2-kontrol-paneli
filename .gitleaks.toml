@@ -4,9 +4,8 @@ title = "Gitleaks Configuration"
 useDefault = true
 
 [allowlist]
-description = "Allowlist for public release checksums, vendor key formats, and integrity hashes"
+description = "Allowlist for vendor key formats and libraries"
 paths = [
-    '''app/release\.json''',
     '''vendor/phpseclib/.*''',
     '''assets/vendor/xterm\.js'''
 ]

@@ -126,8 +126,6 @@ final class UpdaterTest extends TestCase
             'POST settings/updates/apply',
             'POST settings/updates/rollback',
             'GET settings/updates/logs',
-            'GET system/integrity',
-            'POST system/integrity/generate',
         ];
 
         foreach ($expectedRoutes as $r) {

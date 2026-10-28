@@ -5521,7 +5521,6 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       this.renderCheckResult(c);
       this.renderBackups(d.backups || []);
-      if (d.integrity) this.renderIntegrity(d.integrity);
       this.loadLogs();
     },
     renderCheckResult(c) {
@@ -5698,23 +5697,6 @@ document.addEventListener('DOMContentLoaded', async () => {
           </div>
         </div>
       `).join('');
-    },
-    renderIntegrity(res) {
-      const alert = $('#upd-integrity-alert');
-      if (!alert) return;
-      alert.hidden = false;
-      if (res.status === 'no_manifest') {
-        alert.className = 'result result--info';
-        alert.innerHTML = `<span class="result__icon">${icon('info')}</span><div><strong>Manifest bulunamadı</strong> — Geliştirme ortamı kopyası. "Manifest Yenile" butonu ile yeni manifest oluşturabilirsiniz.</div>`;
-      } else if (res.ok) {
-        alert.className = 'result result--ok';
-        alert.innerHTML = `<span class="result__icon">${icon('check')}</span><div><strong>Çekirdek dosyalar orijinal</strong> — ${res.checked_files} dosyanın SHA-256 hash doğrulaması tam.</div>`;
-      } else {
-        alert.className = 'result result--error';
-        const mod = res.modified.length ? `<div>Değiştirilen: <code>${res.modified.map(esc).join(', ')}</code></div>` : '';
-        const miss = res.missing.length ? `<div>Eksik: <code>${res.missing.map(esc).join(', ')}</code></div>` : '';
-        alert.innerHTML = `<span class="result__icon">${icon('alert')}</span><div><strong>Bütünlük İhlali!</strong> Çekirdek dosyalarda değişiklik veya eksiklik tespit edildi.${mod}${miss}</div>`;
-      }
     },
     async loadLogs() {
       const viewer = $('#upd-logs-viewer');
@@ -6146,34 +6128,6 @@ document.addEventListener('DOMContentLoaded', async () => {
           toast(res.message, { type: 'success', title: 'Güncelleme Tamamlandı', timeout: 10000 });
           setTimeout(() => location.reload(), 2000);
         } catch (err) { fail(err, 'Güncelleme Başarısız'); }
-      });
-    });
-
-    $('#upd-btn-check-integrity')?.addEventListener('click', async e => {
-      await withLoading(e.currentTarget, async () => {
-        try {
-          const r = await Api.get('system/integrity');
-          Settings.renderIntegrity(r.integrity);
-          toast(r.integrity.ok ? 'Çekirdek dosyalar orijinal.' : 'Bütünlük ihlali tespit edildi!', { type: r.integrity.ok ? 'success' : 'danger' });
-        } catch (err) { fail(err); }
-      });
-    });
-
-    $('#upd-btn-gen-manifest')?.addEventListener('click', async e => {
-      const ok = await dialog({
-        title: 'Manifest Yenilensin mi?',
-        message: 'Mevcut çekirdek dosyaların hash haritası taranacak ve app/manifest.json güncellenecektir.',
-        confirmText: 'Yenile',
-        tone: 'primary',
-        iconName: 'file-text',
-      });
-      if (!ok) return;
-      await withLoading(e.currentTarget, async () => {
-        try {
-          const r = await Api.post('system/integrity/generate', {});
-          Settings.renderIntegrity(r.integrity);
-          toast('Bütünlük manifestosu başarıyla güncellendi.', { type: 'success' });
-        } catch (err) { fail(err); }
       });
     });
 
