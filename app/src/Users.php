@@ -16,11 +16,13 @@ final class Users
         'admin' => 'Yönetici',
         'operator' => 'Operatör',
         'viewer' => 'İzleyici',
+        'sistem' => 'Sistem Yöneticisi',
     ];
 
     private const PERMS_VIEWER = ['dashboard', 'files.read', 'logs.read'];
     private const PERMS_OPERATOR = ['server.control', 'files.write', 'terminal', 'logs.clear', 'commands', 'build'];
-    private const PERMS_ADMIN = ['users.manage', 'settings.manage', 'audit.view'];
+    private const PERMS_ADMIN = ['users.manage', 'settings.manage', 'audit.view', 'updates.view'];
+    private const PERMS_SISTEM = ['updates.manage'];
 
     public const USERNAME_RE = '/^[A-Za-z0-9._-]{3,32}$/';
     public const PASSWORD_MIN = 10;
@@ -29,11 +31,23 @@ final class Users
     public static function perms(string $role): array
     {
         return match ($role) {
+            'sistem' => [...self::PERMS_VIEWER, ...self::PERMS_OPERATOR, ...self::PERMS_ADMIN, ...self::PERMS_SISTEM],
             'admin' => [...self::PERMS_VIEWER, ...self::PERMS_OPERATOR, ...self::PERMS_ADMIN],
             'operator' => [...self::PERMS_VIEWER, ...self::PERMS_OPERATOR],
             'viewer' => self::PERMS_VIEWER,
             default => [],
         };
+    }
+
+    /** @return string[] */
+    public static function allPermissions(): array
+    {
+        return array_values(array_unique([
+            ...self::perms('sistem'),
+            ...self::perms('admin'),
+            ...self::perms('operator'),
+            ...self::perms('viewer'),
+        ]));
     }
 
     public static function can(array $user, string $perm): bool
@@ -76,21 +90,21 @@ final class Users
             'display_name' => $u['display_name'],
             'role' => $u['role'],
             'role_label' => self::ROLES[$u['role']] ?? $u['role'],
-            'avatar_url' => self::avatarUrl((int) $u['id'], $u['avatar']),
+            'avatar_url' => self::avatarUrl((int) $u['id'], $u['avatar'] ?? null),
             'initials' => self::initials($u['display_name']),
         ];
         if ($detailed) {
             $out += [
-                'email' => $u['email'],
-                'is_active' => (bool) $u['is_active'],
-                'totp_enabled' => (bool) $u['totp_enabled'],
-                'google_linked' => $u['google_sub'] !== null,
-                'has_password' => $u['password_hash'] !== null,
-                'must_change_password' => (bool) $u['must_change_password'],
-                'locked' => $u['locked_until'] !== null && (int) $u['locked_until'] > time(),
-                'last_login_at' => $u['last_login_at'] !== null ? (int) $u['last_login_at'] : null,
-                'last_login_ip' => $u['last_login_ip'],
-                'created_at' => (int) $u['created_at'],
+                'email' => $u['email'] ?? null,
+                'is_active' => (bool) ($u['is_active'] ?? true),
+                'totp_enabled' => (bool) ($u['totp_enabled'] ?? !empty($u['totp_secret'] ?? null)),
+                'google_linked' => ($u['google_sub'] ?? null) !== null,
+                'has_password' => ($u['password_hash'] ?? null) !== null,
+                'must_change_password' => (bool) ($u['must_change_password'] ?? false),
+                'locked' => ($u['locked_until'] ?? null) !== null && (int) $u['locked_until'] > time(),
+                'last_login_at' => ($u['last_login_at'] ?? null) !== null ? (int) $u['last_login_at'] : null,
+                'last_login_ip' => $u['last_login_ip'] ?? null,
+                'created_at' => isset($u['created_at']) && is_numeric($u['created_at']) ? (int) $u['created_at'] : time(),
             ];
         }
         return $out;
@@ -104,9 +118,23 @@ final class Users
         return mb_strtoupper($first . $last, 'UTF-8');
     }
 
-    public static function list(): array
+    public static function assignableRoles(?array $actor = null): array
     {
-        $rows = Db::all('SELECT * FROM users ORDER BY role = \'admin\' DESC, display_name');
+        if ($actor !== null && ($actor['role'] ?? '') === 'sistem') {
+            return self::ROLES;
+        }
+        $roles = self::ROLES;
+        unset($roles['sistem']);
+        return $roles;
+    }
+
+    public static function list(?array $actor = null): array
+    {
+        if ($actor !== null && ($actor['role'] ?? '') === 'sistem') {
+            $rows = Db::all('SELECT * FROM users ORDER BY role = \'sistem\' DESC, role = \'admin\' DESC, display_name');
+        } else {
+            $rows = Db::all('SELECT * FROM users WHERE role != \'sistem\' ORDER BY role = \'admin\' DESC, display_name');
+        }
         return array_map(static fn($u) => self::publicView($u, true), $rows);
     }
 
@@ -170,6 +198,9 @@ final class Users
         if (!isset(self::ROLES[$data['role']])) {
             throw ApiError::validation('role', 'Geçersiz rol.');
         }
+        if ($data['role'] === 'sistem' && ($actor === null || ($actor['role'] ?? '') !== 'sistem')) {
+            throw ApiError::forbidden('Sistem Yöneticisi rolü yalnızca bir Sistem Yöneticisi tarafından atanabilir.');
+        }
         $password = $data['password'] ?? null;
         if ($password === null && $email === null) {
             throw ApiError::validation('password', 'Şifre girin veya Google ile giriş için e-posta adresi tanımlayın.');
@@ -205,6 +236,9 @@ final class Users
     public static function update(int $id, array $data, array $actor): array
     {
         $user = self::find($id) ?? throw ApiError::notFound('Kullanıcı bulunamadı.');
+        if ($user['role'] === 'sistem' && ($actor['role'] ?? '') !== 'sistem') {
+            throw ApiError::forbidden('Sistem Yöneticisi hesabı üzerinde değişiklik yapma yetkiniz yok.');
+        }
         $isSelf = (int) $actor['id'] === $id;
         $changes = [];
         $bumpEpoch = false;
@@ -225,6 +259,9 @@ final class Users
         if (array_key_exists('role', $data) && $data['role'] !== $user['role']) {
             if (!isset(self::ROLES[$data['role']])) {
                 throw ApiError::validation('role', 'Geçersiz rol.');
+            }
+            if ($data['role'] === 'sistem' && ($actor['role'] ?? '') !== 'sistem') {
+                throw ApiError::forbidden('Sistem Yöneticisi rolü atama yetkiniz yok.');
             }
             if ($isSelf) {
                 throw ApiError::validation('role', 'Kendi rolünüzü değiştiremezsiniz.');
@@ -267,9 +304,12 @@ final class Users
     }
 
     /** Sets a password and signs the user out everywhere (except the caller's own session, see Auth). */
-    public static function setPassword(int $id, string $password, bool $mustChange = false): void
+    public static function setPassword(int $id, string $password, bool $mustChange = false, ?array $actor = null): void
     {
         $user = self::find($id) ?? throw ApiError::notFound('Kullanıcı bulunamadı.');
+        if ($user['role'] === 'sistem' && $actor !== null && ($actor['role'] ?? '') !== 'sistem') {
+            throw ApiError::forbidden('Sistem Yöneticisi şifresi değiştirilemez.');
+        }
         self::validatePassword($password, $user['username']);
         Db::exec(
             'UPDATE users SET password_hash = ?, must_change_password = ?, session_epoch = session_epoch + 1,
@@ -281,6 +321,9 @@ final class Users
     public static function delete(int $id, array $actor): void
     {
         $user = self::find($id) ?? throw ApiError::notFound('Kullanıcı bulunamadı.');
+        if ($user['role'] === 'sistem' && ($actor['role'] ?? '') !== 'sistem') {
+            throw ApiError::forbidden('Sistem Yöneticisi hesabı silinemez.');
+        }
         if ((int) $actor['id'] === $id) {
             throw ApiError::validation('id', 'Kendi hesabınızı silemezsiniz.');
         }
@@ -295,6 +338,9 @@ final class Users
     public static function resetTotp(int $id, array $actor): void
     {
         $user = self::find($id) ?? throw ApiError::notFound('Kullanıcı bulunamadı.');
+        if ($user['role'] === 'sistem' && ($actor['role'] ?? '') !== 'sistem') {
+            throw ApiError::forbidden('Sistem Yöneticisi iki adımlı doğrulaması sıfırlanamaz.');
+        }
         Db::exec(
             'UPDATE users SET totp_secret = NULL, totp_enabled = 0, totp_last_step = 0, recovery_codes = NULL,
              session_epoch = session_epoch + 1, updated_at = ? WHERE id = ?',
@@ -306,6 +352,9 @@ final class Users
     public static function unlock(int $id, array $actor): void
     {
         $user = self::find($id) ?? throw ApiError::notFound('Kullanıcı bulunamadı.');
+        if ($user['role'] === 'sistem' && ($actor['role'] ?? '') !== 'sistem') {
+            throw ApiError::forbidden('Sistem Yöneticisi hesabı kilidi açılamaz.');
+        }
         Db::exec('UPDATE users SET failed_logins = 0, locked_until = NULL, updated_at = ? WHERE id = ?', [time(), $id]);
         Audit::log('user.unlock', $actor, $user['username']);
     }

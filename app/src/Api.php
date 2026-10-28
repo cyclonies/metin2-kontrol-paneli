@@ -229,7 +229,7 @@ final class Api
             'GET avatar' => ['restricted' => true, 'fn' => fn() => Users::serveAvatar((string) Request::query('f', ''))],
 
             /* ---------------- users (admin) ---------------- */
-            'GET users' => ['perm' => 'users.manage', 'fn' => fn() => ['users' => Users::list(), 'roles' => Users::ROLES]],
+            'GET users' => ['perm' => 'users.manage', 'fn' => fn(array $u) => ['users' => Users::list($u), 'roles' => Users::assignableRoles($u)]],
             'POST users/create' => ['perm' => 'users.manage', 'fn' => function (array $u) use ($in) {
                 $i = $in();
                 $generate = $i->bool('generate_password');
@@ -260,7 +260,7 @@ final class Api
                 $id = $i->int('id', 1);
                 $generate = $i->bool('generate');
                 $password = $generate ? Users::generatePassword() : $i->any('password', 512, 'Şifre');
-                Users::setPassword($id, $password, true);
+                Users::setPassword($id, $password, true, $u);
                 Audit::log('user.password_reset', $u, (string) (Users::find($id)['username'] ?? $id));
                 return ['temp_password' => $generate ? $password : null];
             }],
@@ -727,30 +727,60 @@ final class Api
             'POST settings/ai/test' => ['perm' => 'settings.manage', 'fn' => fn() => Ai::test()],
 
             /* ---------------- github updates & integrity (admin) ---------------- */
-            'GET settings/updates' => ['perm' => 'settings.manage', 'fn' => fn() => [
-                'settings' => Updater::settings(),
-                'check' => Updater::check(false),
-                'history' => Updater::getHistory(),
-                'backups' => Updater::getBackups(),
-            ]],
+            'GET settings/updates' => ['perm' => 'settings.manage', 'fn' => function (array $u) {
+                return [
+                    'status' => Updater::publicStatus($u),
+                    'settings' => $u['role'] === 'sistem' ? Updater::settings() : ['maintenance_window' => Settings::get('maintenance_window', '04:00-06:00')],
+                    'check' => Updater::check(false),
+                    'history' => Updater::getHistory(),
+                    'backups' => Updater::getBackups(),
+                    'deploy_key' => $u['role'] === 'sistem' ? Updater::getDeployKeyInfo() : null,
+                ];
+            }],
             'POST settings/updates/save' => ['perm' => 'settings.manage', 'fn' => function (array $u) {
-                Updater::saveSettings(Request::body());
+                $body = Request::body();
+                if ($u['role'] !== 'sistem') {
+                    if (isset($body['maintenance_window'])) {
+                        Settings::set(['maintenance_window' => (string) $body['maintenance_window']]);
+                    }
+                    Audit::log('settings.updates', $u);
+                    return ['status' => Updater::publicStatus($u)];
+                }
+
+                Updater::saveSettings($body);
                 Audit::log('settings.updates', $u);
                 return [
                     'settings' => Updater::settings(),
                     'check' => Updater::check(true),
                 ];
             }],
-            'POST settings/updates/check' => ['perm' => 'settings.manage', 'fn' => fn() => [
-                'check' => Updater::check(true),
+            'GET settings/updates/key' => ['perm' => 'updates.manage', 'fn' => fn() => [
+                'deploy_key' => Updater::getDeployKeyInfo(),
             ]],
-            'POST settings/updates/test' => ['perm' => 'settings.manage', 'fn' => fn() => [
-                'test' => Updater::testConnection(Request::body()),
-            ]],
+            'POST settings/updates/key/generate' => ['perm' => 'updates.manage', 'fn' => function (array $u) {
+                $keyInfo = Updater::generateDeployKey();
+                Audit::log('updates.key_generate', $u, null, ['fingerprint' => $keyInfo['fingerprint']]);
+                return ['deploy_key' => $keyInfo];
+            }],
+            'POST settings/updates/check' => ['perm' => 'settings.manage', 'fn' => function (array $u) {
+                if ($u['role'] !== 'sistem' && !Users::can($u, 'updates.manage')) {
+                    throw ApiError::forbidden('Güncelleme kontrolü başlatma yetkiniz yok; yalnızca Sistem Yöneticisi çalıştırabilir.');
+                }
+                return ['check' => Updater::check(true)];
+            }],
+            'POST settings/updates/test' => ['perm' => 'settings.manage', 'fn' => function (array $u) {
+                if ($u['role'] !== 'sistem' && !Users::can($u, 'updates.manage')) {
+                    throw ApiError::forbidden('Bağlantı testi yetkiniz yok; yalnızca Sistem Yöneticisi çalıştırabilir.');
+                }
+                return ['test' => Updater::testConnection(Request::body())];
+            }],
             'POST settings/updates/preflight' => ['perm' => 'settings.manage', 'fn' => fn() => [
                 'preflight' => Updater::preflight(),
             ]],
             'POST settings/updates/apply' => ['perm' => 'settings.manage', 'fn' => function (array $u) use ($in) {
+                if ($u['role'] !== 'sistem' && !Users::can($u, 'updates.manage')) {
+                    throw ApiError::forbidden('Güncelleme uygulama yetkiniz yok; yalnızca Sistem Yöneticisi çalıştırabilir.');
+                }
                 $i = $in();
                 $version = $i->str('version', 1, 32, 'Sürüm');
                 $downloadUrl = $i->has('download_url') ? $i->str('download_url', 5, 2000, 'İndirme URL') : null;
@@ -758,6 +788,9 @@ final class Api
                 return Updater::apply($version, $downloadUrl, $sha256, $u);
             }],
             'POST settings/updates/rollback' => ['perm' => 'settings.manage', 'fn' => function (array $u) use ($in) {
+                if ($u['role'] !== 'sistem' && !Users::can($u, 'updates.manage')) {
+                    throw ApiError::forbidden('Geri alma yetkiniz yok; yalnızca Sistem Yöneticisi çalıştırabilir.');
+                }
                 $file = $in()->str('backup_file', 1, 255, 'Yedek dosyası');
                 return Updater::rollback($file, $u);
             }],

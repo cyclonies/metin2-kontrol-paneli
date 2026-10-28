@@ -19,6 +19,9 @@ final class Db
 
     public static function configured(): bool
     {
+        if (self::$pdo !== null) {
+            return true;
+        }
         $c = Config::get('db');
         return is_array($c) && !empty($c['host']) && !empty($c['name']) && isset($c['user']);
     }

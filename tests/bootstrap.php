@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 require_once dirname(__DIR__) . '/vendor/autoload.php';
 
+\M2\Config::load(dirname(__DIR__) . '/app/config.php');
+
 // Provide lightweight fallback when running without vendor-installed PHPUnit
 if (!class_exists(\PHPUnit\Framework\TestCase::class)) {
     // Dynamic class alias or definition
@@ -37,6 +39,9 @@ if (!class_exists(\PHPUnit\Framework\TestCase::class)) {
             }
             public static function assertCount(int $expectedCount, \Countable|array $haystack, string $message = ""): void {
                 if (count($haystack) !== $expectedCount) throw new AssertionFailedError($message ?: "Failed count assertion");
+            }
+            public static function assertArrayHasKey(string|int $key, array|\ArrayAccess $array, string $message = ""): void {
+                if (!array_key_exists($key, (array) $array)) throw new AssertionFailedError($message ?: "Array does not have key \'$key\'");
             }
             public static function assertStringContainsString(string $needle, string $haystack, string $message = ""): void {
                 if (!str_contains($haystack, $needle)) throw new AssertionFailedError($message ?: "String does not contain needle");

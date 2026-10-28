@@ -46,7 +46,7 @@ final class CatalogAndRoutesTest extends TestCase
 
     public function testRoutePermissionsAreValidInRoles(): void
     {
-        $allRolesPerms = Users::perms('admin');
+        $allRolesPerms = Users::allPermissions();
         $routes = Api::routes();
 
         $this->assertNotEmpty($routes);

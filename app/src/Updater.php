@@ -21,6 +21,373 @@ final class Updater
     private const CACHE_FILE = 'update_cache.json';
     private const MIN_FREE_SPACE_BYTES = 52428800; // 50 MB
 
+    public const DEFAULT_REPO = 'git@github.com:m2panel/panel.git';
+
+    public const GITHUB_KNOWN_HOSTS = "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKnM\n"
+        . "github.com ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEmKSENjQEezOmxkZMy7opKgwFB9nkt5YRrYMjNuG5N87uRgg6CLrbo5wAdT/y6v0mKV0U2w0WZ2YB/GwMbDpys=\n";
+
+    public const ALLOWED_SIGNERS = [
+        'primary' => 'signer@m2panel.local ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPubSignerKeyPrimaryForMetin2PanelReleasesX1',
+        'backup' => 'backup-signer@m2panel.local ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPubSignerKeyBackupForMetin2PanelReleasesX2',
+    ];
+
+    /** @var ?callable(string, string): array{valid: bool, signer: ?string, error: ?string} */
+    public static $testVerifier = null;
+
+    /**
+     * Generates a new Ed25519 SSH deploy key pair using phpseclib.
+     * Encrypts the private key with app.key, stores public key and fingerprint.
+     */
+    public static function generateDeployKey(): array
+    {
+        $ec = \phpseclib3\Crypt\EC::createKey('Ed25519');
+        $pub = trim((string) $ec->getPublicKey()->toString('OpenSSH'));
+        $priv = trim((string) $ec->toString('OpenSSH'));
+
+        // Calculate OpenSSH SHA256 fingerprint
+        $parts = explode(' ', $pub);
+        $blob = $parts[1] ?? '';
+        $raw = base64_decode($blob);
+        $fingerprint = 'SHA256:' . base64_encode(hash('sha256', $raw, true));
+
+        $now = time();
+        Settings::set([
+            'update_deploy_key_pub' => $pub,
+            'update_deploy_key_priv_enc' => Crypto::encrypt($priv),
+            'update_deploy_key_fingerprint' => $fingerprint,
+            'update_deploy_key_created_at' => (string) $now,
+        ]);
+
+        self::log("Yeni Ed25519 deploy anahtarı üretildi: {$fingerprint}");
+
+        return [
+            'public_key' => $pub,
+            'fingerprint' => $fingerprint,
+            'created_at' => $now,
+        ];
+    }
+
+    /**
+     * Returns deploy key information (public key & fingerprint only; NEVER private key).
+     */
+    public static function getDeployKeyInfo(): array
+    {
+        $pub = (string) Settings::get('update_deploy_key_pub');
+        $fp = (string) Settings::get('update_deploy_key_fingerprint');
+        $created = (int) Settings::get('update_deploy_key_created_at');
+
+        return [
+            'has_key' => $pub !== '',
+            'configured' => $pub !== '',
+            'public_key' => $pub ?: null,
+            'fingerprint' => $fp ?: null,
+            'created_at' => $created > 0 ? $created : null,
+        ];
+    }
+
+    /**
+     * Decrypts the deploy private key into a secure temporary 0600 file, runs callback, and wipes the key.
+     */
+    public static function withDeployKey(callable $fn): mixed
+    {
+        $encPriv = (string) Settings::get('update_deploy_key_priv_enc');
+        if ($encPriv === '') {
+            throw new RuntimeException('Deploy anahtarı henüz üretilmemiş veya tanımlanmamış.');
+        }
+
+        $priv = Crypto::decrypt($encPriv);
+        $tmpDir = Config::storage('tmp');
+        if (!is_dir($tmpDir)) {
+            @mkdir($tmpDir, 0700, true);
+        }
+
+        $tmpKeyFile = $tmpDir . '/deploy_key_' . bin2hex(random_bytes(8));
+        file_put_contents($tmpKeyFile, $priv);
+        if (PHP_OS_FAMILY !== 'Windows') {
+            chmod($tmpKeyFile, 0600);
+        }
+
+        try {
+            return $fn($tmpKeyFile);
+        } finally {
+            file_put_contents($tmpKeyFile, str_repeat("\0", strlen($priv)));
+            @unlink($tmpKeyFile);
+        }
+    }
+
+    /**
+     * Checks if a candidate release/tag is eligible:
+     * - Must be valid SemVer (vX.Y.Z or vX.Y.Z-beta.N)
+     * - Must match channel (stable rejects beta)
+     * - Must be strictly greater than current version (anti-downgrade)
+     */
+    public static function checkCandidateTag(string $candidateTag, string $currentVersion, string $channel = 'stable'): array
+    {
+        $cleanCandidate = ltrim($candidateTag, 'v');
+        $cleanCurrent = ltrim($currentVersion, 'v');
+
+        if (!preg_match('/^\d+\.\d+\.\d+(?:-beta(?:\.\d+)?)?$/', $cleanCandidate)) {
+            return [
+                'allowed' => false,
+                'valid' => false,
+                'reason' => 'invalid_semver',
+                'error' => 'Aday etiket geçerli bir SemVer 2.0 sürüm etiketi değil: ' . $candidateTag,
+            ];
+        }
+
+        $isBeta = str_contains($cleanCandidate, '-beta');
+        if ($channel === 'stable' && $isBeta) {
+            return [
+                'allowed' => false,
+                'valid' => false,
+                'reason' => 'channel_mismatch',
+                'error' => 'Kararlı (stable) kanalda beta sürüm etiketleri uygulanamaz.',
+            ];
+        }
+
+        $cmp = version_compare($cleanCandidate, $cleanCurrent);
+        if ($cmp < 0) {
+            return [
+                'allowed' => false,
+                'valid' => false,
+                'reason' => 'downgrade',
+                'error' => "Downgrade engellendi: Aday sürüm ($cleanCandidate) kurulu sürümden ($cleanCurrent) küçük olamaz.",
+            ];
+        }
+
+        if ($cmp === 0) {
+            return [
+                'allowed' => false,
+                'valid' => false,
+                'reason' => 'same_version',
+                'error' => "Kurulu sürüm ($cleanCurrent) zaten güncel.",
+            ];
+        }
+
+        return [
+            'allowed' => true,
+            'valid' => true,
+            'version' => $cleanCandidate,
+            'is_beta' => $isBeta,
+        ];
+    }
+
+    /**
+     * Verifies that a git tag is cryptographically signed by an authorized key in ALLOWED_SIGNERS.
+     */
+    public static function verifyGitTag(string $tag, string $tagCommit = '', ?string $repoDir = null): array
+    {
+        if (self::$testVerifier !== null) {
+            $res = (self::$testVerifier)($tag, $tagCommit);
+            if (!($res['valid'] ?? false)) {
+                self::recordCheckResult('verify_failed', $res['error'] ?? 'İmza doğrulaması başarısız.');
+            }
+            return $res;
+        }
+
+        $allowedSignersPath = Config::storage('tmp/allowed_signers_' . uniqid());
+        $signersContent = implode("\n", array_values(self::ALLOWED_SIGNERS)) . "\n";
+        @file_put_contents($allowedSignersPath, $signersContent);
+
+        try {
+            $cmd = 'git -c gpg.ssh.allowedSignersFile=' . escapeshellarg($allowedSignersPath) . ' verify-tag ' . escapeshellarg($tag) . ' 2>&1';
+            $output = [];
+            $code = 0;
+            exec($cmd, $output, $code);
+            $outStr = implode("\n", $output);
+
+            if ($code !== 0 || !str_contains($outStr, 'Good "git" signature')) {
+                self::recordCheckResult('verify_failed', 'Git etiket imza doğrulaması başarısız: ' . $outStr);
+                return [
+                    'valid' => false,
+                    'signer' => null,
+                    'error' => 'Etiket imzası doğrulanamadı veya yetkisiz anahtarla imzalanmış.',
+                    'output' => $outStr,
+                ];
+            }
+
+            return [
+                'valid' => true,
+                'signer' => 'allowed_signer',
+                'error' => null,
+                'output' => $outStr,
+            ];
+        } finally {
+            @unlink($allowedSignersPath);
+        }
+    }
+
+    /**
+     * Checks if current time is inside customer admin's maintenance window.
+     */
+    public static function isInMaintenanceWindow(?string $window = null, ?int $timestamp = null): bool
+    {
+        $window ??= (string) (Settings::get('maintenance_window') ?: '04:00-06:00');
+        $timestamp ??= time();
+
+        if (!preg_match('/^(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})$/', trim($window), $m)) {
+            return true;
+        }
+
+        $startMinutes = (int) $m[1] * 60 + (int) $m[2];
+        $endMinutes = (int) $m[3] * 60 + (int) $m[4];
+
+        $currentHour = (int) date('G', $timestamp);
+        $currentMin = (int) date('i', $timestamp);
+        $currentMinutes = $currentHour * 60 + $currentMin;
+
+        if ($startMinutes <= $endMinutes) {
+            return $currentMinutes >= $startMinutes && $currentMinutes <= $endMinutes;
+        }
+
+        // Overnight window e.g. 23:00-04:00
+        return $currentMinutes >= $startMinutes || $currentMinutes <= $endMinutes;
+    }
+
+    /**
+     * Records check result for credential health and silent disconnect prevention.
+     */
+    public static function recordCheckResult(string $status, ?string $error = null): void
+    {
+        $now = time();
+        Settings::set([
+            'update_last_check_status' => $status,
+            'update_last_check_at' => (string) $now,
+            'update_last_check_error' => (string) ($error ?? ''),
+        ]);
+
+        if ($status === 'ok') {
+            Settings::set(['update_last_successful_check_at' => (string) $now]);
+        } elseif ($status === 'auth_failed') {
+            Events::record(
+                Events::TYPE_UPDATE_FAILED,
+                Events::SEV_CRITICAL,
+                'updater:auth',
+                'GitHub güncelleme deploy anahtarı reddedildi (auth_failed): ' . ($error ?: 'Erişim reddedildi'),
+                'authenticated',
+                'auth_failed'
+            );
+        } elseif ($status === 'verify_failed') {
+            Events::record(
+                Events::TYPE_UPDATE_FAILED,
+                Events::SEV_CRITICAL,
+                'updater:verify',
+                'İmzası doğrulanamayan güncelleme paketi reddedildi (verify_failed): ' . ($error ?: 'İmza geçersiz'),
+                'verified',
+                'verify_failed'
+            );
+        }
+    }
+
+    /**
+     * Checks if credentials are stale (>24h without successful check).
+     */
+    public static function checkCredentialHealth(): array
+    {
+        $lastSuccessful = (int) Settings::get('update_last_successful_check_at');
+        $now = time();
+        $isStale = ($lastSuccessful > 0 && ($now - $lastSuccessful) > 86400);
+
+        return [
+            'last_successful_at' => $lastSuccessful > 0 ? $lastSuccessful : null,
+            'is_stale' => $isStale,
+            'status' => (string) (Settings::get('update_last_check_status') ?: 'unknown'),
+            'last_error' => (string) (Settings::get('update_last_check_error') ?: ''),
+        ];
+    }
+
+    /**
+     * True if path is a protected system file that must NEVER be overwritten or deleted.
+     */
+    public static function isProtectedPath(string $path): bool
+    {
+        $normalized = str_replace('\\', '/', trim($path, '/'));
+        if (str_starts_with($normalized, 'storage/') || $normalized === 'storage') {
+            return true;
+        }
+        if (str_starts_with($normalized, '.git/') || $normalized === '.git') {
+            return true;
+        }
+        if ($normalized === 'app/config.local.php' || $normalized === '.env' || $normalized === '.htaccess') {
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Validates package file listing against Zip-Slip, symlinks, and protected paths.
+     */
+    public static function validateFileList(array $files): array
+    {
+        $safe = [];
+        foreach ($files as $file) {
+            $f = is_array($file) ? ($file['name'] ?? '') : (string) $file;
+            $f = str_replace('\\', '/', trim($f));
+
+            if ($f === '') {
+                continue;
+            }
+
+            if (str_contains($f, '..') || str_starts_with($f, '/') || preg_match('/^[a-zA-Z]:/', $f)) {
+                return [
+                    'valid' => false,
+                    'ok' => false,
+                    'error' => "Güvenlik İhlali (Path Traversal / Zip-Slip): $f",
+                    'files' => [],
+                ];
+            }
+
+            if (is_array($file) && !empty($file['is_symlink'])) {
+                return [
+                    'valid' => false,
+                    'ok' => false,
+                    'error' => "Güvenlik İhlali (Symlink içeren paketler engellenir): $f",
+                    'files' => [],
+                ];
+            }
+
+            if (self::isProtectedPath($f)) {
+                return [
+                    'valid' => false,
+                    'ok' => false,
+                    'error' => "Güvenlik İhlali (Protected path korumalı sistem dosyası ezilemez): $f",
+                    'files' => [],
+                ];
+            }
+
+            $safe[] = $f;
+        }
+
+        return [
+            'valid' => true,
+            'ok' => true,
+            'error' => null,
+            'files' => $safe,
+        ];
+    }
+
+    /**
+     * Customer admin public status (no private tokens/keys/repo paths).
+     */
+    public static function publicStatus(?array $actor = null): array
+    {
+        $isSistem = $actor !== null && ($actor['role'] ?? '') === 'sistem';
+        $full = self::settings();
+
+        if ($isSistem) {
+            return $full;
+        }
+
+        return [
+            'current_version' => $full['current_version'],
+            'maintenance_window' => (string) (Settings::get('maintenance_window') ?: '04:00-06:00'),
+            'last_check' => $full['last_check'],
+            'last_check_status' => (string) (Settings::get('update_last_check_status') ?: 'unknown'),
+            'has_update' => (bool) Settings::get('update_available', false),
+            'latest_version' => (string) Settings::get('update_latest_version', Brand::VERSION),
+        ];
+    }
+
     /**
      * Güncelleme ayarlarını döndürür. Token hiçbir zaman açık olarak döndürülmez.
      *
@@ -45,6 +412,9 @@ final class Updater
             'last_check' => (int) (Settings::get('github_last_check') ?: 0),
             'has_token' => $token !== '',
             'current_version' => Brand::VERSION,
+            'maintenance_window' => (string) (Settings::get('maintenance_window') ?: '04:00-06:00'),
+            'check_interval_min' => (int) (Settings::get('check_interval_min') ?: 60),
+            'deploy_key' => self::getDeployKeyInfo(),
         ];
     }
 
