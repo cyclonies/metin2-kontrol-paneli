@@ -160,6 +160,11 @@ final class Worker
             'watchdog' => self::watchdogTask(),
             'server_metrics' => self::serverMetricsTask(),
             'scheduled_backup' => self::scheduledBackupTask(),
+            'backup_integrity_check' => self::backupIntegrityCheckTask(),
+            'update_check' => self::updateCheckTask(),
+            'log_analysis' => self::logAnalysisTask(),
+            'temp_cleanup' => self::tempCleanupTask(),
+            'report_generation' => self::reportGenerationTask(),
             default => throw new \InvalidArgumentException("Bilinmeyen görev işleyicisi: {$handler}"),
         };
     }
@@ -253,6 +258,288 @@ final class Worker
         }
 
         return $res;
+    }
+
+    /**
+     * Yedek bütünlük testini (backup integrity / sha256 / listing) yürütür.
+     */
+    public static function backupIntegrityCheckTask(): array
+    {
+        $server = Servers::get();
+        if (empty($server['host'])) {
+            return ['ok' => false, 'message' => 'Sunucu yapılandırılmadı.'];
+        }
+
+        $systemActor = ['id' => null, 'username' => 'system:worker', 'role' => 'admin'];
+        $ssh = Ssh::connect(null, null, $systemActor);
+        $backups = Operations::backupsList($ssh);
+
+        if (empty($backups)) {
+            return ['ok' => true, 'status' => 'skipped', 'message' => 'Kontrol edilecek yedek bulunamadı.'];
+        }
+
+        $latest = $backups[0];
+        $verification = Operations::backupVerifySha256($ssh, $latest['path']);
+
+        return [
+            'ok' => true,
+            'backup' => $latest['name'],
+            'verified' => $verification['verified'],
+            'sha256' => $verification['sha256'],
+        ];
+    }
+
+    /**
+     * Güncelleme kontrolü görevini yürütür.
+     */
+    public static function updateCheckTask(): array
+    {
+        try {
+            $res = Updater::check(false);
+            return [
+                'ok' => true,
+                'has_update' => !empty($res['has_update']),
+                'current_version' => $res['current'] ?? null,
+                'latest_version' => $res['latest'] ?? null,
+            ];
+        } catch (Throwable $e) {
+            return [
+                'ok' => false,
+                'error' => self::maskSecrets($e->getMessage()),
+            ];
+        }
+    }
+
+    /**
+     * Log analizcisi görevini yürütür (syserr ve hata taraması).
+     */
+    public static function logAnalysisTask(): array
+    {
+        $server = Servers::get();
+        if (empty($server['host'])) {
+            return ['ok' => false, 'message' => 'Sunucu yapılandırılmadı.'];
+        }
+
+        $systemActor = ['id' => null, 'username' => 'system:worker', 'role' => 'admin'];
+        $ssh = Ssh::connect(null, null, $systemActor);
+        $overview = Operations::syserrOverview($ssh);
+
+        return [
+            'ok' => true,
+            'total_errors' => $overview['total_errors'] ?? 0,
+            'error_cores_count' => $overview['error_cores_count'] ?? 0,
+        ];
+    }
+
+    /**
+     * Güvenli geçici dosya temizliği: YALNIZCA storage/tmp içindeki 24 saatten eski dosyaları temizler.
+     */
+    public static function tempCleanupTask(): array
+    {
+        $tmpDir = Config::storage('tmp');
+        if (!is_dir($tmpDir)) {
+            return ['ok' => true, 'deleted_files' => 0, 'bytes_reclaimed' => 0];
+        }
+
+        $count = 0;
+        $bytes = 0;
+        $now = time();
+        $cutoff = $now - 86400; // 24 hours
+
+        $iter = new \DirectoryIterator($tmpDir);
+        foreach ($iter as $fileInfo) {
+            if ($fileInfo->isDot() || $fileInfo->isDir()) {
+                continue;
+            }
+            $fname = $fileInfo->getFilename();
+            if (str_starts_with($fname, '.')) {
+                continue;
+            }
+            if ($fileInfo->getMTime() < $cutoff) {
+                $size = $fileInfo->getSize();
+                if (@unlink($fileInfo->getPathname())) {
+                    $count++;
+                    $bytes += $size;
+                }
+            }
+        }
+
+        return [
+            'ok' => true,
+            'deleted_files' => $count,
+            'bytes_reclaimed' => $bytes,
+        ];
+    }
+
+    /**
+     * Periyodik rapor üretimi ve özetleme görevi.
+     */
+    public static function reportGenerationTask(): array
+    {
+        $summary = Reports::summary('24h');
+        return [
+            'ok' => true,
+            'generated_at' => $summary['generated_at'],
+            'uptime_pct' => $summary['uptime']['uptime_pct'] ?? 100.0,
+        ];
+    }
+
+    /**
+     * Planlı görevleri ve geçmiş çalıştırma kayıtlarını listeler.
+     */
+    public static function listTasks(): array
+    {
+        if (!Db::configured()) {
+            return ['tasks' => [], 'recent_runs' => []];
+        }
+
+        return [
+            'tasks' => Db::all('SELECT id, name, handler, active, interval_sec, last_run_at, last_status, last_error, error_count, next_run_at FROM scheduled_tasks ORDER BY id ASC'),
+            'recent_runs' => Db::all('SELECT id, task_id, task_name, started_at, finished_at, status, duration_ms, LEFT(output, 200) as summary FROM task_runs ORDER BY id DESC LIMIT 50'),
+        ];
+    }
+
+    /**
+     * Görevi "Şimdi Çalıştır" komutuyla anında yürütür.
+     * Çift tıklamaya ve eşzamanlı çalıştırmaya karşı kilit (GET_LOCK) korumalıdır.
+     */
+    public static function runNow(int $taskId, array $actor): array
+    {
+        if (!Db::configured()) {
+            throw new ApiError('Veritabanı yapılandırılmamış.', 500, 'db_error');
+        }
+
+        $task = Db::one('SELECT * FROM scheduled_tasks WHERE id = ?', [$taskId]);
+        if (!$task) {
+            throw ApiError::notFound('Görev bulunamadı.');
+        }
+
+        $taskName = (string) $task['name'];
+        $lockName = 'm2p_task_' . preg_replace('/[^a-zA-Z0-9_]/', '_', $taskName);
+
+        $locked = false;
+        try {
+            $locked = (int) Db::val("SELECT GET_LOCK(?, 0)", [$lockName]) === 1;
+        } catch (Throwable) {
+            $locked = true;
+        }
+
+        if (!$locked) {
+            throw new ApiError("Bu görev ('{$taskName}') şu anda zaten çalışıyor. Lütfen bitmesini bekleyin.", 409, 'task_locked');
+        }
+
+        $startedAt = time();
+        $startMicro = microtime(true);
+        $status = 'success';
+        $outputStr = '';
+        $errorMsg = null;
+
+        try {
+            $res = self::execute($task);
+            $outputStr = is_string($res) ? $res : (json_encode($res, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: 'ok');
+        } catch (Throwable $e) {
+            $status = 'failed';
+            $errorMsg = $e->getMessage();
+            $outputStr = "HATA: " . $errorMsg;
+        } finally {
+            $endMicro = microtime(true);
+            $finishedAt = time();
+            $durationMs = (int) round(($endMicro - $startMicro) * 1000);
+
+            $safeOutput = self::maskSecrets($outputStr);
+            $safeError = $errorMsg !== null ? self::maskSecrets($errorMsg) : null;
+
+            if ($status === 'success') {
+                $nextRun = $finishedAt + max(10, (int) $task['interval_sec']);
+                Db::exec(
+                    'UPDATE scheduled_tasks SET last_run_at = ?, last_status = ?, last_error = NULL, error_count = 0, next_run_at = ?, updated_at = ? WHERE id = ?',
+                    [$finishedAt, 'success', $nextRun, $finishedAt, $task['id']]
+                );
+            } else {
+                $errCount = (int) $task['error_count'] + 1;
+                $backoff = min(self::MAX_BACKOFF, (int) $task['interval_sec'] * (2 ** min($errCount, 6)));
+                $nextRun = $finishedAt + $backoff;
+                Db::exec(
+                    'UPDATE scheduled_tasks SET last_run_at = ?, last_status = ?, last_error = ?, error_count = ?, next_run_at = ?, updated_at = ? WHERE id = ?',
+                    [$finishedAt, 'failed', $safeError, $errCount, $nextRun, $finishedAt, $task['id']]
+                );
+            }
+
+            try {
+                Db::exec(
+                    'INSERT INTO task_runs (task_id, task_name, started_at, finished_at, status, output, duration_ms) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                    [$task['id'], $taskName, $startedAt, $finishedAt, $status, mb_substr($safeOutput, 0, 5000), $durationMs]
+                );
+            } catch (Throwable) {
+            }
+
+            try {
+                Db::exec("SELECT RELEASE_LOCK(?)", [$lockName]);
+            } catch (Throwable) {
+            }
+        }
+
+        Audit::log('task.run_now', $actor, $taskName, [
+            'status' => $status,
+            'duration_ms' => $durationMs,
+        ]);
+
+        return [
+            'ok' => $status === 'success',
+            'task' => $taskName,
+            'status' => $status,
+            'duration_ms' => $durationMs,
+            'output' => $safeOutput,
+            'error' => $safeError,
+        ];
+    }
+
+    /**
+     * Görevin aktiflik durumunu açar veya kapatır.
+     */
+    public static function toggleTask(int $taskId, bool $active, array $actor): array
+    {
+        $task = Db::one('SELECT * FROM scheduled_tasks WHERE id = ?', [$taskId]);
+        if (!$task) {
+            throw ApiError::notFound('Görev bulunamadı.');
+        }
+
+        Db::exec('UPDATE scheduled_tasks SET active = ?, updated_at = ? WHERE id = ?', [
+            $active ? 1 : 0,
+            time(),
+            $taskId,
+        ]);
+
+        Audit::log('task.toggle', $actor, (string) $task['name'], ['active' => $active]);
+
+        return ['id' => $taskId, 'active' => $active];
+    }
+
+    /**
+     * Görevin sıklığını ve aktiflik durumunu günceller.
+     */
+    public static function updateTask(int $taskId, int $intervalSec, bool $active, array $actor): array
+    {
+        $task = Db::one('SELECT * FROM scheduled_tasks WHERE id = ?', [$taskId]);
+        if (!$task) {
+            throw ApiError::notFound('Görev bulunamadı.');
+        }
+
+        $intervalSec = max(10, min(604800, $intervalSec)); // 10s - 7d
+
+        Db::exec('UPDATE scheduled_tasks SET interval_sec = ?, active = ?, updated_at = ? WHERE id = ?', [
+            $intervalSec,
+            $active ? 1 : 0,
+            time(),
+            $taskId,
+        ]);
+
+        Audit::log('task.update', $actor, (string) $task['name'], [
+            'interval_sec' => $intervalSec,
+            'active' => $active,
+        ]);
+
+        return ['id' => $taskId, 'interval_sec' => $intervalSec, 'active' => $active];
     }
 
     /**

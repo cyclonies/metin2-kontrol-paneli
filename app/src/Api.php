@@ -834,6 +834,19 @@ final class Api
                 'tasks' => Db::configured() ? Db::all('SELECT id, name, active, interval_sec, last_run_at, last_status, last_error, error_count, next_run_at FROM scheduled_tasks ORDER BY id ASC') : [],
                 'recent_runs' => Db::configured() ? Db::all('SELECT id, task_name, started_at, finished_at, status, duration_ms, LEFT(output, 200) as summary FROM task_runs ORDER BY id DESC LIMIT 20') : [],
             ]],
+            'GET tasks' => ['perm' => 'dashboard', 'fn' => fn() => Worker::listTasks()],
+            'POST tasks/run-now' => ['perm' => 'settings.manage', 'fn' => fn(array $u) => Worker::runNow($in()->int('id', 1), $u)],
+            'POST tasks/toggle' => ['perm' => 'settings.manage', 'fn' => fn(array $u) => Worker::toggleTask($in()->int('id', 1), $in()->bool('active'), $u)],
+            'POST tasks/update' => ['perm' => 'settings.manage', 'fn' => fn(array $u) => Worker::updateTask($in()->int('id', 1), $in()->int('interval_sec', 10, 604800), $in()->bool('active'), $u)],
+            'GET reports/summary' => ['perm' => 'dashboard', 'fn' => fn() => Reports::summary($q()->optStr('period', 1, 10) ?: '7d')],
+            'GET reports/export' => ['perm' => 'audit.view', 'fn' => function () use ($q) {
+                $type = $q()->optStr('type', 1, 32) ?: 'summary';
+                $period = $q()->optStr('period', 1, 10) ?: '7d';
+                return [
+                    'filename' => 'report_' . $type . '_' . date('Ymd_His') . '.csv',
+                    'csv' => Reports::exportCsv($type, $period),
+                ];
+            }],
             'POST ops/watchdog/tick' => ['perm' => 'server.control', 'fn' => fn(array $u) => Operations::watchdogTick(Ssh::connect(null, null, $u), $u)],
             'POST ops/watchdog/toggle' => ['perm' => 'server.control', 'fn' => function (array $u) use ($in) {
                 $en = $in()->bool('enabled');

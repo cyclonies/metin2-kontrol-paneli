@@ -308,6 +308,23 @@ final class Db
                  VALUES ('scheduled_backup', 'scheduled_backup', 0, 86400, 0, UNIX_TIMESTAMP(), UNIX_TIMESTAMP())
                  ON DUPLICATE KEY UPDATE updated_at = UNIX_TIMESTAMP()",
             ],
+            6 => [
+                "INSERT INTO scheduled_tasks (name, handler, active, interval_sec, next_run_at, created_at, updated_at)
+                 VALUES ('backup_integrity_check', 'backup_integrity_check', 0, 86400, 0, UNIX_TIMESTAMP(), UNIX_TIMESTAMP())
+                 ON DUPLICATE KEY UPDATE updated_at = UNIX_TIMESTAMP()",
+                "INSERT INTO scheduled_tasks (name, handler, active, interval_sec, next_run_at, created_at, updated_at)
+                 VALUES ('update_check', 'update_check', 1, 3600, 0, UNIX_TIMESTAMP(), UNIX_TIMESTAMP())
+                 ON DUPLICATE KEY UPDATE updated_at = UNIX_TIMESTAMP()",
+                "INSERT INTO scheduled_tasks (name, handler, active, interval_sec, next_run_at, created_at, updated_at)
+                 VALUES ('log_analysis', 'log_analysis', 1, 300, 0, UNIX_TIMESTAMP(), UNIX_TIMESTAMP())
+                 ON DUPLICATE KEY UPDATE updated_at = UNIX_TIMESTAMP()",
+                "INSERT INTO scheduled_tasks (name, handler, active, interval_sec, next_run_at, created_at, updated_at)
+                 VALUES ('temp_cleanup', 'temp_cleanup', 1, 86400, 0, UNIX_TIMESTAMP(), UNIX_TIMESTAMP())
+                 ON DUPLICATE KEY UPDATE updated_at = UNIX_TIMESTAMP()",
+                "INSERT INTO scheduled_tasks (name, handler, active, interval_sec, next_run_at, created_at, updated_at)
+                 VALUES ('report_generation', 'report_generation', 1, 3600, 0, UNIX_TIMESTAMP(), UNIX_TIMESTAMP())
+                 ON DUPLICATE KEY UPDATE updated_at = UNIX_TIMESTAMP()",
+            ],
         ];
     }
 
