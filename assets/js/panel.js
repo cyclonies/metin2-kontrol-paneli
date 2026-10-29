@@ -351,7 +351,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   const secChevron = $('#sec-chevron');
   const secToggle = $('#sec-nav-toggle');
   if (secAcc) {
-    if (store.get('m2-sec-collapsed', false) && !location.hash.startsWith('#sec')) {
+    if (store.get('m2-sec-collapsed', true) && !location.hash.startsWith('#sec')) {
       secAcc.classList.add('is-collapsed');
     }
     secChevron?.addEventListener('click', e => {
@@ -3083,24 +3083,21 @@ document.addEventListener('DOMContentLoaded', async () => {
     /** Left menu: one entry per protection tool that is there (eklentilere göre pencereler). */
     renderNav() {
       const d = this.data;
-      const dot = t => `<span class="status-dot ${t.running ? 'is-online' : t.running === false ? 'is-offline' : 'is-idle'}"></span>`;
-      const items = [['sec-pf', 'Güvenlik duvarı', this.tool('pf')]];
       for (const t of d.tools) {
         if (!t.installed || t.key === 'pf') continue;
         const generic = !t.special && (t.service || t.has_cmds);
         if (generic) VIEWS['sec-t-' + t.key] = { title: t.name, perm: 'settings.manage', section: 'security', tab: 'tool:' + t.key };
-        // tools that ship with FreeBSD are always "installed": list them only when actually in use
-        if (t.kind === 'base' && !t.running && !t.boot) continue;
-        if (t.special) items.push(['sec-' + t.key, t.name.split(' / ')[0], t]);
-        else if (generic) items.push(['sec-t-' + t.key, t.name, t]);
+        if (t.special) VIEWS['sec-' + t.key] = { title: t.name.split(' / ')[0], perm: 'settings.manage', section: 'security', tab: t.key };
       }
-      items.push(['sec-scan', 'Taramalar', null]);
-      $('#nav-security').innerHTML = items.map(([v, label, t]) => `<a class="nav__link nav__link--sub${current === v ? ' is-active' : ''}" href="#${v}" data-view-link="${v}" data-tip="${esc(label)}">${t ? dot(t) : icon('search')}<span>${esc(label)}</span></a>`).join('');
+      VIEWS['sec-scan'] = { title: 'Taramalar', perm: 'settings.manage', section: 'security', tab: 'scan' };
       const warn = !d.pf.enabled || d.pf.pending;
-      $('#sec-count').hidden = !warn;
-      $('#sec-count').title = d.pf.pending ? 'Güvenlik duvarı onay bekliyor' : 'Güvenlik duvarı kapalı';
-      hydrateIcons($('#nav-security'));
-      // a direct link (#sec-t-crowdsec) opened before the list was known
+      const secCount = $('#sec-count');
+      if (secCount) {
+        secCount.hidden = !warn;
+        secCount.title = d.pf.pending ? 'Güvenlik duvarı onay bekliyor' : 'Güvenlik duvarı kapalı';
+      }
+      const navSec = $('#nav-security');
+      if (navSec) navSec.innerHTML = '';
       const h = location.hash.slice(1);
       if (h.startsWith('sec-t-') && VIEWS[h] && current !== h) setView(h);
     },
