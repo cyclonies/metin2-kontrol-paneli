@@ -54,6 +54,14 @@ final class Input
         return $v;
     }
 
+    public function optStr(string $key, int $min = 0, int $max = 255, ?string $default = null): ?string
+    {
+        if (!isset($this->data[$key]) || $this->data[$key] === '') {
+            return $default;
+        }
+        return $this->str($key, $min, $max, $key, $default);
+    }
+
     /** Multi-line text (keeps newlines/tabs, normalises CRLF). */
     public function text(string $key, int $max, ?string $label = null, bool $trim = true): string
     {

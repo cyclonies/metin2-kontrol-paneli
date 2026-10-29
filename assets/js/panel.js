@@ -3083,21 +3083,29 @@ document.addEventListener('DOMContentLoaded', async () => {
     /** Left menu: one entry per protection tool that is there (eklentilere göre pencereler). */
     renderNav() {
       const d = this.data;
+      const dot = t => `<span class="status-dot ${t.running ? 'is-online' : t.running === false ? 'is-offline' : 'is-idle'}"></span>`;
+      const items = [['sec-pf', 'Güvenlik duvarı', this.tool('pf')]];
       for (const t of d.tools) {
         if (!t.installed || t.key === 'pf') continue;
         const generic = !t.special && (t.service || t.has_cmds);
         if (generic) VIEWS['sec-t-' + t.key] = { title: t.name, perm: 'settings.manage', section: 'security', tab: 'tool:' + t.key };
-        if (t.special) VIEWS['sec-' + t.key] = { title: t.name.split(' / ')[0], perm: 'settings.manage', section: 'security', tab: t.key };
+        // tools that ship with FreeBSD are always "installed": list them only when actually in use
+        if (t.kind === 'base' && !t.running && !t.boot) continue;
+        if (t.special) items.push(['sec-' + t.key, t.name.split(' / ')[0], t]);
+        else if (generic) items.push(['sec-t-' + t.key, t.name, t]);
       }
-      VIEWS['sec-scan'] = { title: 'Taramalar', perm: 'settings.manage', section: 'security', tab: 'scan' };
+      items.push(['sec-scan', 'Taramalar', null]);
+      const navSec = $('#nav-security');
+      if (navSec) {
+        navSec.innerHTML = items.map(([v, label, t]) => `<a class="nav__link nav__link--sub${current === v ? ' is-active' : ''}" href="#${v}" data-view-link="${v}" data-tip="${esc(label)}">${t ? dot(t) : icon('search')}<span>${esc(label)}</span></a>`).join('');
+        hydrateIcons(navSec);
+      }
       const warn = !d.pf.enabled || d.pf.pending;
       const secCount = $('#sec-count');
       if (secCount) {
         secCount.hidden = !warn;
         secCount.title = d.pf.pending ? 'Güvenlik duvarı onay bekliyor' : 'Güvenlik duvarı kapalı';
       }
-      const navSec = $('#nav-security');
-      if (navSec) navSec.innerHTML = '';
       const h = location.hash.slice(1);
       if (h.startsWith('sec-t-') && VIEWS[h] && current !== h) setView(h);
     },

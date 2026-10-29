@@ -73,10 +73,14 @@ $e = [Page::class, 'e'];
       <a class="nav__link" href="#diff" data-view-link="diff" data-perm="files.read" data-tip="Dosya Karşılaştırıcı"><i data-i="columns"></i><span>Dosya Diff</span></a>
       <a class="nav__link" href="#protection" data-view-link="protection" data-perm="protection.view" data-tip="Koruma &amp; İzleme"><i data-i="shield"></i><span>Koruma</span><em class="nav__count nav__count--warn" id="protection-nav-count" hidden>!</em></a>
       <div class="nav__label" data-perm="settings.manage">Güvenlik</div>
-      <a class="nav__link" href="#security" data-view-link="security" data-perm="settings.manage" data-tip="Güvenlik Merkezi">
-        <i data-i="shield"></i><span>Güvenlik Merkezi</span>
-        <em class="nav__count nav__count--warn" id="sec-count" hidden>!</em>
-      </a>
+      <div class="nav__accordion" id="sec-nav-accordion" data-perm="settings.manage">
+        <a class="nav__link nav__link--parent" href="#security" data-view-link="security" data-tip="Güvenlik Merkezi" id="sec-nav-toggle">
+          <i data-i="shield"></i><span>Güvenlik Merkezi</span>
+          <em class="nav__count nav__count--warn" id="sec-count" hidden>!</em>
+          <span class="nav__chevron" id="sec-chevron" aria-hidden="true"><i data-i="chevron-down"></i></span>
+        </a>
+        <div id="nav-security" class="nav__sub"></div>
+      </div>
       <div class="nav__label">Hesap ve sistem</div>
       <a class="nav__link" href="#users" data-view-link="users" data-perm="users.manage" data-tip="Kullanıcılar"><i data-i="users"></i><span>Kullanıcılar</span></a>
       <a class="nav__link" href="#settings" data-view-link="settings" data-tip="Ayarlar"><i data-i="settings"></i><span>Ayarlar</span></a>

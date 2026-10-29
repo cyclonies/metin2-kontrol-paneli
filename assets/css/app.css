@@ -1972,7 +1972,7 @@ code, pre, kbd, .mono, .code-block, .xterm, input.mono, textarea.mono, .b-log, .
   gap: 2px;
   overflow: hidden;
   transition: max-height .25s cubic-bezier(0.4, 0, 0.2, 1), opacity .2s ease;
-  max-height: 500px;
+  max-height: 1200px;
   opacity: 1;
 }
 .nav__accordion.is-collapsed .nav__sub {

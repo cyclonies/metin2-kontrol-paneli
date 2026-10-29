@@ -366,7 +366,7 @@ final class Operations
             $res = $ssh->run($cmd, 180);
         } else {
             // Full panel backup
-            $script = System::backupScript($ssh, $actor)['script'];
+            [$script] = System::backupScript($ssh, $actor);
             $res = $ssh->run($script, 240);
         }
 
