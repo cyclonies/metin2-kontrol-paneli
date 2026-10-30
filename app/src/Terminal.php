@@ -90,12 +90,18 @@ final class Terminal
             $c = $ssh->c;
 
             $c->setTimeout(5);
-            $tmuxCheck = trim((string) $c->exec('which tmux 2>/dev/null || command -v tmux 2>/dev/null'));
-            $tmux = ($tmuxCheck !== '');
             $sessionName = sprintf('m2p_%d_%d', (int) $meta['uid'], (int) $meta['tab']);
+            $useTmux = (bool) Config::get('terminal.use_tmux', false);
+
+            if ($useTmux) {
+                $tmuxCheck = trim((string) $c->exec('which tmux 2>/dev/null || command -v tmux 2>/dev/null'));
+                $tmux = ($tmuxCheck !== '');
+            } else {
+                $tmux = false;
+            }
 
             if ($tmux) {
-                $shell = 'exec tmux new-session -A -s ' . Ssh::q($sessionName);
+                $shell = 'tmux new-session -A -s ' . Ssh::q($sessionName) . ' 2>/dev/null || exec "${SHELL:-/bin/sh}"';
             } else {
                 $shell = 'exec "${SHELL:-/bin/sh}"';
             }
