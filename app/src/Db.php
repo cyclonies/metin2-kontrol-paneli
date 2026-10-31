@@ -455,6 +455,17 @@ final class Db
                  VALUES ('protection_audit', 'protection_audit', 0, 86400, 0, UNIX_TIMESTAMP(), UNIX_TIMESTAMP())
                  ON DUPLICATE KEY UPDATE updated_at = UNIX_TIMESTAMP()",
             ],
+            11 => [
+                "CREATE TABLE IF NOT EXISTS manual_stops (
+                    id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                    core_name VARCHAR(128) NOT NULL,
+                    user_id INT UNSIGNED NULL,
+                    stopped_at BIGINT NOT NULL,
+                    expires_at BIGINT NOT NULL,
+                    UNIQUE KEY uq_core_stop (core_name),
+                    KEY idx_manual_stops_expires (expires_at)
+                ) $o",
+            ],
         ];
     }
 

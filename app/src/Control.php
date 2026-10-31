@@ -22,6 +22,16 @@ final class Control
         $p = Servers::profile($ssh->server);
         $start = Profile::get('start', $p);
         $stop = Profile::get('stop', $p);
+
+        // Kanal bazlı durdurma / yeniden başlatma
+        if ($action === 'stop' && !empty($channels) && $channels !== 'all') {
+            return self::stopChannels($ssh, $channels, $actor);
+        }
+        if ($action === 'restart' && !empty($channels) && $channels !== 'all') {
+            self::stopChannels($ssh, $channels, $actor);
+            $action = 'start';
+        }
+
         if (in_array($action, ['stop', 'restart'], true)) {
             $stop = self::answerPrompt($ssh, $stop, $inputs['stop'] ?? null, 'stop');
         }
@@ -52,6 +62,197 @@ final class Control
         return $result;
     }
 
+    /**
+     * Tek bir çekirdeği durdurmak için güvenli SIGINT stop komutunu üretir (pure fonksiyon).
+     */
+    public static function coreStopCommand(array $core): string
+    {
+        $dir = Ssh::q($core['path']);
+        $coreBin = $core['bin'];
+        $coreName = $core['name'];
+        return "if [ -f $dir/pid ]; then kill -INT \"\$(cat $dir/pid)\"; "
+            . "elif pgrep -f " . Ssh::q($coreBin) . " >/dev/null 2>&1; then pkill -INT -f " . Ssh::q($coreBin) . "; "
+            . "elif pgrep -f " . Ssh::q($coreName) . " >/dev/null 2>&1; then pkill -INT -f " . Ssh::q($coreName) . "; "
+            . ($core['port'] ? "elif sockstat -46l -P tcp -p {$core['port']} | awk 'NR==2{print \$3}' | grep -E '^[0-9]+$' >/dev/null; then kill -INT \"\$(sockstat -46l -P tcp -p {$core['port']} | awk 'NR==2{print \$3}')\"; " : "")
+            . "else echo 'Süreç zaten durmuş'; fi";
+    }
+
+    /**
+     * Kanal parametresini ayrıştırır, doğrular ve sıralı, tekil kanal numaraları dizisi döndürür.
+     */
+    public static function resolveChannels(array $cores, string $channels): array
+    {
+        $availableChannels = [];
+        foreach ($cores as $c) {
+            $chNum = Profile::channelNumber($c);
+            if ($chNum !== null) {
+                $availableChannels[$chNum] = true;
+            }
+        }
+
+        $tokens = preg_split('/[\s,]+/', trim($channels)) ?: [];
+        $selected = [];
+
+        foreach ($tokens as $token) {
+            $token = trim($token);
+            if ($token === '') continue;
+
+            if (preg_match('/^(?:ch|channel)?_?(\d+)$/i', $token, $m)) {
+                $num = (int) $m[1];
+                if ($num <= 0) {
+                    throw new ApiError("Geçersiz kanal formatı: {$token}", 422, 'invalid_channel');
+                }
+                if (!isset($availableChannels[$num])) {
+                    throw new ApiError("Profilde CH{$num} tanımlı değil.", 422, 'unknown_channel');
+                }
+                $selected[$num] = true;
+            } else {
+                throw new ApiError("Geçersiz kanal formatı: {$token}", 422, 'invalid_channel');
+            }
+        }
+
+        if (empty($selected)) {
+            throw new ApiError('En az bir geçerli kanal belirtilmelidir.', 422, 'invalid_channel');
+        }
+
+        $result = array_keys($selected);
+        sort($result, SORT_NUMERIC);
+        return $result;
+    }
+
+    /**
+     * Manuel durdurulan çekirdeği DB'ye kaydeder (varsayılan TTL: 30 dakika).
+     */
+    public static function recordManualStop(string $coreName, ?int $userId = null, int $ttlSec = 1800): void
+    {
+        if (!Db::configured()) return;
+        $now = time();
+        $expires = $now + $ttlSec;
+        try {
+            Db::exec("DELETE FROM manual_stops WHERE core_name = ?", [$coreName]);
+            Db::exec(
+                "INSERT INTO manual_stops (core_name, user_id, stopped_at, expires_at) VALUES (?, ?, ?, ?)",
+                [$coreName, $userId, $now, $expires]
+            );
+        } catch (\Throwable) {}
+    }
+
+    /**
+     * Manuel durdurma kaydını temizler (servis başlatıldığında çağrılır).
+     */
+    public static function clearManualStop(string $coreName): void
+    {
+        if (!Db::configured()) return;
+        try {
+            Db::exec("DELETE FROM manual_stops WHERE core_name = ?", [$coreName]);
+        } catch (\Throwable) {}
+    }
+
+    /**
+     * Çekirdeğin bilinçli olarak durdurulup durdurulmadığını ve TTL'in geçerli olup olmadığını kontrol eder.
+     */
+    public static function isManuallyStopped(string $coreName): bool
+    {
+        if (!Db::configured()) return false;
+        try {
+            $row = Db::one("SELECT expires_at FROM manual_stops WHERE core_name = ?", [$coreName]);
+            if (!$row) return false;
+            return ((int) $row['expires_at']) > time();
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    /**
+     * Belirtilen kanallara ait game çekirdeklerini SIGINT ile güvenli şekilde kapatır.
+     */
+    public static function stopChannels(object $ssh, string $channels, array $actor, bool $force = false): array
+    {
+        $p = Servers::profile($ssh->server);
+        $cores = Profile::cores($p);
+        $resolved = self::resolveChannels($cores, $channels);
+
+        $targetCores = [];
+        foreach ($cores as $c) {
+            $ch = Profile::channelNumber($c);
+            if ($ch !== null && in_array($ch, $resolved, true)) {
+                $targetCores[] = $c;
+            }
+        }
+
+        $timeoutSec = (int) (Settings::get('channel_stop_timeout_sec') ?: 60);
+        $startTs = time();
+        $report = [];
+
+        foreach ($targetCores as $c) {
+            $dir = Ssh::q($c['path']);
+            $coreBin = $c['bin'];
+            $ch = Profile::channelNumber($c);
+
+            // Fetch running PID before stopping if available
+            $pidRes = $ssh->run("if [ -f $dir/pid ]; then cat $dir/pid; elif pgrep -f " . Ssh::q($coreBin) . " >/dev/null 2>&1; then pgrep -f " . Ssh::q($coreBin) . " | head -n 1; fi", 5);
+            $pid = trim($pidRes['out'] ?? '');
+
+            // 1. Send SIGINT (strictly SIGINT, never kill -9 or rm)
+            $stopCmd = self::coreStopCommand($c);
+            $ssh->run($stopCmd, 10);
+
+            // Record manual stop in DB to prevent watchdog auto-restart
+            self::recordManualStop($c['name'], (int) ($actor['id'] ?? 0), 1800);
+
+            // 2. Wait up to timeoutSec for PID and port listening to terminate
+            $stopped = false;
+            $checkInterval = 1;
+            while ((time() - $startTs) < $timeoutSec) {
+                $checkCmd = "if [ -f $dir/pid ] && kill -0 \$(cat $dir/pid) 2>/dev/null; then echo 'ALIVE'; "
+                    . "elif pgrep -f " . Ssh::q($coreBin) . " >/dev/null 2>&1; then echo 'ALIVE'; "
+                    . ($c['port'] ? "elif sockstat -46l -P tcp -p {$c['port']} 2>/dev/null | awk 'NR==2{print \$3}' | grep -E '^[0-9]+$' >/dev/null; then echo 'ALIVE'; " : "")
+                    . "else echo 'STOPPED'; fi";
+                $checkRes = $ssh->run($checkCmd, 5);
+                if (trim($checkRes['out'] ?? '') === 'STOPPED') {
+                    $stopped = true;
+                    break;
+                }
+                sleep($checkInterval);
+            }
+
+            $elapsed = time() - $startTs;
+
+            if (!$stopped) {
+                if ($force) {
+                    $termCmd = "if [ -f $dir/pid ]; then kill -TERM \"\$(cat $dir/pid)\"; "
+                        . "elif pgrep -f " . Ssh::q($coreBin) . " >/dev/null 2>&1; then pkill -TERM -f " . Ssh::q($coreBin) . "; fi";
+                    $ssh->run($termCmd, 5);
+                    sleep(2);
+                    $stopped = true;
+                } else {
+                    throw new ApiError("Kanal durdurulamadı (zaman aşımı): {$c['name']}. Lütfen zorla kapatmayı (force) deneyin.", 504, 'channel_stop_timeout');
+                }
+            }
+
+            $report[] = [
+                'core' => $c['name'],
+                'channel' => $ch,
+                'pid' => $pid !== '' ? (int) $pid : null,
+                'duration_sec' => $elapsed,
+                'status' => 'stopped',
+            ];
+        }
+
+        Audit::log('server.stop', $actor, 'CH: ' . implode(',', $resolved), [
+            'channels' => $resolved,
+            'cores' => array_column($targetCores, 'name'),
+            'tag' => 'stop-ch',
+            'report' => $report,
+        ]);
+
+        return [
+            'ok' => true,
+            'channels' => $resolved,
+            'report' => $report,
+        ];
+    }
+
     public static function service(Ssh $ssh, string $name, string $action, array $actor, bool $force = false): array
     {
         $p = Servers::profile($ssh->server);
@@ -80,14 +281,8 @@ final class Control
 
         $dir = Ssh::q($core['path']);
         $bin = Ssh::q('./' . $core['bin']);
-        $coreBin = $core['bin'];
-        $coreName = $core['name'];
         $startCmd = "cd $dir && chmod u+x $bin && nohup $bin </dev/null >/dev/null 2>&1 &";
-        $stopCmd = "if [ -f $dir/pid ]; then kill -INT \"\$(cat $dir/pid)\"; "
-            . "elif pgrep -f " . Ssh::q($coreBin) . " >/dev/null 2>&1; then pkill -INT -f " . Ssh::q($coreBin) . "; "
-            . "elif pgrep -f " . Ssh::q($coreName) . " >/dev/null 2>&1; then pkill -INT -f " . Ssh::q($coreName) . "; "
-            . ($core['port'] ? "elif sockstat -46l -P tcp -p {$core['port']} | awk 'NR==2{print \$3}' | grep -E '^[0-9]+$' >/dev/null; then kill -INT \"\$(sockstat -46l -P tcp -p {$core['port']} | awk 'NR==2{print \$3}')\"; " : "")
-            . "else echo 'Süreç zaten durmuş'; fi";
+        $stopCmd = self::coreStopCommand($core);
         $cmd = match ($action) {
             'start' => $startCmd,
             'stop' => $stopCmd,
@@ -98,6 +293,7 @@ final class Control
         Audit::log('service.' . $action, $actor, $core['name']);
 
         if ($action === 'start' || $action === 'restart') {
+            self::clearManualStop($core['name']);
             Events::resolveOpen(Events::TYPE_SERVICE_DOWN, $core['name'], "Servis manuel {$action} işlemi ile başlatıldı");
         }
 

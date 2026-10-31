@@ -1026,11 +1026,127 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
-  async function serverAction(kind) {
-    let chosenChannels = null;
-    if (kind === 'start') {
-      chosenChannels = await chooseChannelsModal();
-      if (!chosenChannels) return;
+  async function chooseStopChannelsModal() {
+    const chanMap = new Map();
+    (SERVER?.cores || []).forEach(c => {
+      const m = c.rel.match(/(?:ch|channel)_?(\d+)/i);
+      if (m) {
+        const num = parseInt(m[1], 10);
+        if (!chanMap.has(num)) {
+          chanMap.set(num, {
+            num,
+            name: num === 99 ? 'CH 99 (Game99)' : `CH ${num}`,
+            desc: num === 99 ? 'Ortak / Zindan Haritaları' : `Kanal ${num}`,
+            cores: 0, running: 0
+          });
+        }
+        chanMap.get(num).cores++;
+      }
+    });
+    const runningServices = STATUS?.services || [];
+    chanMap.forEach(ch => {
+      let runCount = 0;
+      runningServices.forEach(s => {
+        const m = (s.rel || '').match(/(?:ch|channel)_?(\d+)/i);
+        if (m && parseInt(m[1], 10) === ch.num && s.status === 'running') runCount++;
+      });
+      ch.running = runCount;
+    });
+    const runningChans = [...chanMap.values()].filter(ch => ch.running > 0).sort((a, b) => a.num - b.num);
+    return new Promise(resolve => {
+      const ov = document.createElement('div');
+      ov.className = 'modal-overlay';
+      ov.innerHTML = `<div class="modal modal--md" role="dialog" aria-modal="true" aria-labelledby="dlg-stop-title">
+        <div class="modal__body">
+          <div class="dlg-icon dlg-icon--danger">${icon('square')}</div>
+          <h3 class="modal__title" id="dlg-stop-title">Sunucuyu / Kanalları Durdur</h3>
+          <div class="modal__text">Kapatmak istediğiniz kanalları seçin veya tüm sunucuyu durdurun.</div>
+          ${runningChans.length ? `
+          <div class="chan-tools">
+            <span>Çalışan Kanallar</span>
+            <div>
+              <button type="button" data-sel="all">Tümünü Seç</button> · 
+              <button type="button" data-sel="none">Seçimi Kaldır</button>
+            </div>
+          </div>
+          <div class="chan-grid">
+            ${runningChans.map(ch => `
+              <label class="chan-card" data-num="${ch.num}">
+                <input type="checkbox" name="chan" value="${ch.num}">
+                <div class="chan-card__head">
+                  <div class="chan-card__title">CH ${ch.num}</div>
+                  <span class="chan-card__badge chan-card__badge--on">
+                    <span class="chan-card__dot"></span>Açık (${ch.running}/${ch.cores})
+                  </span>
+                </div>
+                <div class="chan-card__desc">${esc(ch.desc)}</div>
+              </label>
+            `).join('')}
+          </div>` : '<div class="notice notice--info" style="margin-top:10px;">Şu an çalışan açık kanal bulunmuyor.</div>'}
+        </div>
+        <div class="modal__foot" style="display:flex;align-items:center;gap:8px;">
+          <button class="btn btn--danger" data-act="all">Tümünü Kapat (Hepsini Durdur)</button>
+          <div style="flex:1"></div>
+          <button class="btn btn--secondary" data-act="cancel">Vazgeç</button>
+          ${runningChans.length ? '<button class="btn btn--primary" data-act="selected">Seçilenleri Kapat</button>' : ''}
+        </div>
+      </div>`;
+      document.body.appendChild(ov);
+      void ov.offsetWidth;
+      ov.classList.add('is-open');
+      const cards = ov.querySelectorAll('.chan-card');
+      cards.forEach(card => {
+        const chk = card.querySelector('input');
+        chk.addEventListener('change', () => {
+          card.classList.toggle('is-active', chk.checked);
+        });
+      });
+      ov.querySelector('[data-sel="all"]')?.addEventListener('click', () => {
+        cards.forEach(c => {
+          c.querySelector('input').checked = true;
+          c.classList.add('is-active');
+        });
+      });
+      ov.querySelector('[data-sel="none"]')?.addEventListener('click', () => {
+        cards.forEach(c => {
+          c.querySelector('input').checked = false;
+          c.classList.remove('is-active');
+        });
+      });
+      const close = res => {
+        ov.classList.remove('is-open');
+        setTimeout(() => ov.remove(), 180);
+        resolve(res);
+      };
+      ov.addEventListener('click', e => {
+        if (e.target === ov) close(null);
+        const btn = e.target.closest('[data-act]');
+        if (!btn) return;
+        const act = btn.dataset.act;
+        if (act === 'cancel') close(null);
+        else if (act === 'all') close('all');
+        else if (act === 'selected') {
+          const selected = [...ov.querySelectorAll('input[name="chan"]:checked')].map(i => i.value);
+          if (selected.length === 0) {
+            toast('Lütfen en az bir kanal seçin veya "Tümünü Kapat" butonuna basın.', { type: 'error' });
+            return;
+          }
+          close(selected.join(' '));
+        }
+      });
+    });
+  }
+
+  async function serverAction(kind, preselectedChannels = null) {
+    let chosenChannels = preselectedChannels;
+    if (!chosenChannels) {
+      if (kind === 'start') {
+        chosenChannels = await chooseChannelsModal();
+        if (!chosenChannels) return;
+      } else if (kind === 'stop') {
+        chosenChannels = await chooseStopChannelsModal();
+        if (!chosenChannels) return;
+      }
     }
     const t = SERVER.tokens;
     const texts = {
@@ -1041,9 +1157,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     const [title, cmd, confirmText, tone] = texts[kind];
     if (kind !== 'start' && ME.confirm_critical) {
       const conns = STATUS?.metrics?.connections;
+      let confirmMsg = `Tüm kanallar kapanacak${conns ? ` ve <strong>${conns}</strong> aktif bağlantı kesilecek` : ''}. Çalışacak komut:<code class="code-block">${esc(cmd)}</code>`;
+      if (chosenChannels && chosenChannels !== 'all') {
+        const chList = chosenChannels.split(' ').map(c => 'CH' + c).join(' ve ');
+        confirmMsg = `${chList} kapatılacak, auth ve db çalışmaya devam edecek.${conns ? ` ${conns} oyuncunun bağlantısı kesilecek.` : ''}`;
+      }
       const ok = await dialog({
         title, confirmText, tone, iconName: 'alert',
-        message: `Tüm kanallar kapanacak${conns ? ` ve <strong>${conns}</strong> aktif bağlantı kesilecek` : ''}. Çalışacak komut:<code class="code-block">${esc(cmd)}</code>`,
+        message: confirmMsg,
       });
       if (!ok) return;
     }
@@ -1093,9 +1214,34 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
   $$('[data-action]').forEach(b => b.addEventListener('click', () => { if (!b.disabled) serverAction(b.dataset.action); }));
   $('#btn-svc-start-chan')?.addEventListener('click', () => serverAction('start'));
-  $('#channel-strip')?.addEventListener('click', e => {
+  $('#channel-strip')?.addEventListener('click', async e => {
     const pill = e.target.closest('[data-start-chan]');
-    if (pill) serverAction('start');
+    if (!pill) return;
+    const num = parseInt(pill.dataset.startChan, 10);
+    const isOnline = pill.classList.contains('is-online');
+    if (isOnline) {
+      const choice = await dialog({
+        title: `CH ${num} Yönetimi`,
+        message: `Kanal ${num} şu anda aktif çalışıyor. Yapmak istediğiniz işlemi seçin:`,
+        confirmText: 'İşlemi Uygula',
+        cancelText: 'Vazgeç',
+        tone: 'primary',
+        iconName: 'server',
+        fields: [{
+          name: 'action',
+          label: 'İşlem',
+          options: [
+            { value: 'stop', label: 'Bu kanalı kapat' },
+            { value: 'restart', label: 'Bu kanalı yeniden başlat' }
+          ],
+          value: 'stop'
+        }]
+      });
+      if (!choice || !choice.action) return;
+      serverAction(choice.action, String(num));
+    } else {
+      serverAction('start', String(num));
+    }
   });
 
   /* ---------- quick actions ---------- */

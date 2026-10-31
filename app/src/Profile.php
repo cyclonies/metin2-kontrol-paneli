@@ -154,7 +154,7 @@ final class Profile
             $name = str_starts_with($rel, '/')
                 ? implode('_', array_slice(array_filter(explode('/', $rel)), -2))
                 : str_replace('/', '_', $rel);
-            $out[] = [
+            $coreItem = [
                 'rel' => $rel,
                 'path' => $path,
                 'port' => isset($parts[1]) ? (int) $parts[1] : null,
@@ -162,8 +162,25 @@ final class Profile
                 'kind' => $kind,
                 'bin' => $kind === 'db' ? $d['db'] : $d['game'],
             ];
+            $coreItem['channel'] = self::channelNumber($coreItem);
+            $out[] = $coreItem;
         }
         return $out;
+    }
+
+    /**
+     * Çekirdek bilgisinden kanal numarasını çıkarır (yalnızca kind === 'game').
+     */
+    public static function channelNumber(array $core): ?int
+    {
+        if (($core['kind'] ?? '') !== 'game') {
+            return null;
+        }
+        $target = ($core['rel'] ?? '') . ' ' . ($core['name'] ?? '');
+        if (preg_match('/(?:ch|channel)_?(\d+)/i', $target, $m)) {
+            return (int) $m[1];
+        }
+        return null;
     }
 
     public static function coreDir(string $kind, array $d): string

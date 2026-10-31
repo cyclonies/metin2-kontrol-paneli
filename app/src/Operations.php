@@ -544,6 +544,10 @@ final class Operations
         foreach ($services as $s) {
             if ($s['status'] === 'stopped') {
                 $name = $s['name'];
+                if (Control::isManuallyStopped($name)) {
+                    Audit::log('watchdog.skip', $actor, $name, ['reason' => 'Servis bilerek kapatildi (manual stop), atlandi']);
+                    continue;
+                }
                 $attempts = $tracker[$name] ?? [];
 
                 // Max 3 automatic restarts per 15 min per service to prevent endless flapping

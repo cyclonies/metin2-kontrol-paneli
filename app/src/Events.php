@@ -349,6 +349,9 @@ final class Events
                 $statusState = (string) ($s['status'] ?? 'unknown');
 
                 if ($statusState === 'stopped') {
+                    if (Control::isManuallyStopped($sName)) {
+                        continue; // Bilerek kapatıldı (manual stop), service_down üretme
+                    }
                     $evaluated[] = self::record(
                         self::TYPE_SERVICE_DOWN,
                         self::SEV_CRITICAL,
