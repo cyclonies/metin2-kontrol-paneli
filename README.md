@@ -145,6 +145,58 @@ Test çıktısı:
 
 ---
 
+## 🚀 Yeni Özellikler ve Kullanım Notları
+
+### 1. Kanal Bazlı Seçici Durdurma ve Yeniden Başlatma
+- **Kanal Seçimi:** Yönetim arayüzünde "Kapat" veya "Yeniden Başlat" seçeneklerinde belirli kanallar seçilebilir (ör. `ch1`, `ch1,ch2` veya `1,2`).
+- **Güvenli Sinyal:** Çekirdekler `kill -9` yerine yalnızca `kill -INT` (`SIGINT`) ile durdurulur; veri kaybı önlenir.
+- **DB ve Auth Korunması:** DB ve Auth çekirdekleri kanal kapatma akışlarında ASLA kapatılmaz.
+- **Elle Kapatma Koruyucusu (Manual Stops):** Bir kanal operatör tarafından bilerek kapatıldığında, `manual_stops` tablosuna 30 dakikalık TTL ile kaydedilir. Watchdog bu süre zarfında bu çekirdekleri "çökmüş" saymaz ve otomatik yeniden başlatmaz.
+
+### 2. Çökme Kök Neden Gruplama ve Core Analizi
+- **Normalleştirilmiş İmzalar:** Core dump dosyaları GDB/LLDB ile analiz edilir; bellek adresleri sıfırlanarak ve sinyaller ayıklanarak çökmeler `crash_groups` altında tekilleştirilir.
+- **Dağıtım (Deploy) İlişkilendirmesi:** Çökmenin son binary derlemesi veya güncelleme sonrasında başlayıp başlamadığı otomatik tespit edilir.
+- **Tekrarlama Eşiği:** Aynı çökme 1 saat içinde 3 kez tekrarlarsa kritik olay (`Events::record`) tetiklenir.
+
+### 3. Birleşik Olay Zaman Çizelgesi (Event Timeline)
+- **Tek Kronoloji:** Sistem alarmları, denetim (audit) logları, zamanlanmış görevler (worker), panel güncellemeleri ve operatör notları tek bir zaman akışında birleştirilir.
+- **CSV Dışa Aktarımı:** Formül enjeksiyonuna karşı (`=`, `+`, `-`, `@` karakterleri filtrelenerek) güvenli CSV indirme olanağı.
+- **Operatör Notları:** Yetkili operatörler sistem akışına manuel not düşebilir.
+
+### 4. Kaynak İzleme ve Bellek Sızıntısı Tespiti
+- **Periyodik Örnekleme:** 10 dakikada bir çekirdek bazında RSS/VSZ bellek kullanımı `process_samples` tablosuna yazılır.
+- **Lineer Regresyon Analizi:** Süreç çalışma süresi (`etime`) sıfırlandığında yeniden başlama penceresi ayrılır ve saf regresyon eğimi (`slope`) ile bellek sızıntısı hesaplanır.
+
+### 5. Disk ve ZFS Sağlığı
+- **Salt-Okunur İnceleme:** ZFS havuzları (`zpool status`), doluluk oranları ve SMART sağlık çıktıları incelenir.
+- **Anlık Görüntü (Snapshot) Önerisi:** Tehlikeli durum tespit edildiğinde doğrudan çalıştırılabilir ve kopyalanabilir `zfs snapshot` önerisi üretilir (panel otomatik çalıştırmaz).
+
+### 6. Başlatma Öncesi Sağlık Kontrolü (Preflight)
+- **7 Adımlı Kontrol:** Sunucu başlatılmadan veya yeniden başlatılmadan önce;
+  1. Disk Boş Alanı (500 MB altı hata, %95 üstü hata, %85 üstü uyarı)
+  2. Veritabanı Erişimi (MySQL/MariaDB soket veya TCP erişimi)
+  3. Port Çakışması (Dinleyen portun açık olup olmadığı)
+  4. Dosya ve İzin Varlığı (`game`, `db`, `CONFIG` dosyalarının `stat` kontrolü)
+  5. Süreç Durumu (Çekirdeğin halihazırda çalışıp çalışmadığı)
+  6. Bakım Modu Kilidi
+  7. Son 1 Saatlik Çökme Özeti
+- **Kullanıcı Onayı:** Hata veya uyarı durumunda operatörün onay vermesi için bilgilendirici modal açılır ("Yine de Başlat" seçeneğiyle).
+
+### 7. Sunucu Kimlik Kartı ve Bütünlük Denetimi
+- **Sistem İmzası:** Donanım (CPU, RAM), OS/Kernel, ağ arayüzleri, dinleyen portlar, kurulu paketler, crontab ve oyun çekirdeklerinin SHA256 bütünlük imzaları tek ekranda toplanır.
+- **Ayar Güvenliği:** Yapılandırma dosyalarının yalnızca adı ve SHA256 hash'i saklanır; içerik veya parola asla depolanmaz.
+- **Diff Motoru:** İki anlık görüntü arasındaki paket, binary, port ve cron farkları tek tıkla incelenebilir.
+- **Dışa Aktarma:** Kimlik kartı Markdown veya JSON formatında tek tıkla indirilebilir.
+
+### 8. CLI Çevrimdışı Harici Yedek Çözücü
+- Harici yedekler X25519 açık anahtar mühürleme ve Libsodium secretstream ile parçalı şifrelenir.
+- Çözmek için panele ihtiyaç duyulmaz; bağımsız CLI aracı kullanılabilir:
+  ```bash
+  php app/bin/decrypt-backup.php --key=private_key.hex backup.json output.tar.gz
+  ```
+
+---
+
 ## 🔒 Güvenlik Uyarıları
 - `storage/app.key` dosyasını asla silmeyin veya açıkta paylaşmayın. Bu anahtar kayıtlı SSH şifrelerinizi ve 2FA verilerinizi şifrelemektedir.
 - Canlı ortama çıkarken mutlaka **HTTPS** kullanınız.
