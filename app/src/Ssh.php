@@ -102,6 +102,14 @@ final class Ssh
     }
 
     /**
+     * Executes a script and returns stdout as string.
+     */
+    public function exec(string $script, ?int $timeout = null): string
+    {
+        return $this->run($script, $timeout)['out'] ?? '';
+    }
+
+    /**
      * One-line command that runs $script with /bin/sh under any login shell. root's shell on
      * FreeBSD is tcsh, which rejects line breaks inside quotes ("Unmatched '''") and treats "!"
      * specially — so the script travels base64-encoded (only [A-Za-z0-9+/=]) and sh decodes it.

@@ -4721,8 +4721,6 @@ Status.acting = true;
           </div>
         `;
 
-        this.loadTrends();
-        this.loadDiskHealth();
         if (!cores.length) {
           body.innerHTML = '<tr><td colspan="6" class="muted ta-c">Yapılandırılmış çekirdek bulunamadı.</td></tr>';
           return;
@@ -5348,6 +5346,98 @@ async loadCrashes() {
         }).join('');
       } catch (e) {
         body.innerHTML = `<tr><td colspan="8" class="text-danger ta-c">${esc(e.message)}</td></tr>`;
+      }
+    },
+
+    async loadTrends() {
+      const tbody = $('#perf-trends-body');
+      if (!tbody) return;
+      try {
+        const res = await Api.get('ops/resources/trends');
+        const trends = res.trends || {};
+        const entries = Object.entries(trends);
+        if (!entries.length) {
+          tbody.innerHTML = '<tr><td colspan="7" class="muted ta-c">Henüz yeterli örnekleme verisi toplanmadı (En az 2 örnek gerekli).</td></tr>';
+          return;
+        }
+        tbody.innerHTML = entries.map(([core, t]) => {
+          const hasLeak = t.has_leak;
+          const slope = t.slope_mb_per_hour !== undefined ? (t.slope_mb_per_hour > 0 ? '+' : '') + t.slope_mb_per_hour + ' MB/saat' : '—';
+          const growth = t.total_growth_mb !== undefined ? (t.total_growth_mb > 0 ? '+' : '') + t.total_growth_mb + ' MB' : '—';
+          const restarts = t.restart_count ?? 0;
+          const deployDiff = t.deploy_diff_mb !== undefined ? (t.deploy_diff_mb > 0 ? '+' : '') + t.deploy_diff_mb + ' MB' : '—';
+          const leakBadge = hasLeak ? '<span class="badge badge--danger">⚠️ Sızıntı Var</span>' : '<span class="badge badge--success">Normal</span>';
+          return `<tr>
+            <td><strong>${esc(core)}</strong></td>
+            <td class="mono">${esc(t.current_rss_mb ? t.current_rss_mb + ' MB' : '—')}</td>
+            <td class="mono ${hasLeak ? 'bold text-danger' : ''}">${esc(slope)}</td>
+            <td class="mono">${esc(growth)}</td>
+            <td class="muted">${restarts}</td>
+            <td class="mono">${esc(deployDiff)}</td>
+            <td>${leakBadge}</td>
+          </tr>`;
+        }).join('');
+      } catch (e) {
+        tbody.innerHTML = `<tr><td colspan="7" class="text-danger ta-c">Eğilim analizi alınamadı: ${esc(e.message)}</td></tr>`;
+      }
+    },
+
+    async loadDiskHealth() {
+      const tbody = $('#disk-health-table-body');
+      const cards = $('#disk-health-summary-cards');
+      const suggBox = $('#disk-health-suggestion-box');
+      if (!tbody) return;
+      try {
+        const d = await Api.get('ops/disk-health');
+        if (cards) {
+          const zfsText = d.has_zfs ? (d.pool_status?.healthy ? 'Sağlıklı' : 'Bozulmuş (Degraded)') : 'Mevcut Değil (UFS/ext4)';
+          const zfsCls = d.has_zfs ? (d.pool_status?.healthy ? 'text-success' : 'text-danger') : 'muted';
+          const smartText = d.smart?.summary || (d.smart?.passed ? 'Geçti' : 'Bilinmiyor');
+          cards.innerHTML = `
+            <div class="card p-3">
+              <span class="muted sm">ZFS Havuz Durumu</span>
+              <strong class="d-block mt-1 ${zfsCls}">${esc(zfsText)}</strong>
+            </div>
+            <div class="card p-3">
+              <span class="muted sm">SMART Donanım Durumu</span>
+              <strong class="d-block mt-1 ${d.smart?.passed ? 'text-success' : 'text-warn'}">${esc(smartText)}</strong>
+            </div>
+            <div class="card p-3">
+              <span class="muted sm">Son Snapshot Yaşı</span>
+              <strong class="d-block mt-1">${d.latest_snapshot_age_days !== null ? d.latest_snapshot_age_days + ' Gün Önce' : 'Yok'}</strong>
+            </div>
+          `;
+        }
+        if (suggBox && d.snapshot_suggestion) {
+          suggBox.innerHTML = `
+            <div class="notice notice--info mb-0">
+              <strong>Önerilen Yedekleme / Snapshot Komutu:</strong>
+              <pre class="mt-1" style="background:var(--surface);padding:8px;border-radius:6px;overflow-x:auto;"><code>${esc(d.snapshot_suggestion)}</code></pre>
+            </div>
+          `;
+        } else if (suggBox) {
+          suggBox.innerHTML = '';
+        }
+        const fsList = d.filesystems || [];
+        if (!fsList.length) {
+          tbody.innerHTML = '<tr><td colspan="7" class="muted ta-c">Dosya sistemi verisi bulunamadı.</td></tr>';
+          return;
+        }
+        tbody.innerHTML = fsList.map(fs => {
+          const warn = fs.warn_status === 'critical' || fs.warn_status === 'warning';
+          const badge = warn ? `<span class="badge badge--danger">%${fs.capacity_pct} Dolu</span>` : `<span class="badge badge--success">%${fs.capacity_pct}</span>`;
+          return `<tr>
+            <td><strong>${esc(fs.mount)}</strong><br><small class="muted mono">${esc(fs.filesystem)}</small></td>
+            <td><span class="badge badge--secondary">${esc(fs.type || 'disk')}</span></td>
+            <td class="mono">${esc(fs.total_fmt || '—')}</td>
+            <td class="mono">${esc(fs.used_fmt || '—')}</td>
+            <td class="mono">${esc(fs.avail_fmt || '—')}</td>
+            <td>${badge}</td>
+            <td><span class="badge ${warn ? 'badge--danger' : 'badge--success'}">${warn ? 'Kapasite Uyarısı' : 'Sağlıklı'}</span></td>
+          </tr>`;
+        }).join('');
+      } catch (e) {
+        tbody.innerHTML = `<tr><td colspan="7" class="text-danger ta-c">Disk verileri alınamadı: ${esc(e.message)}</td></tr>`;
       }
     },
   };

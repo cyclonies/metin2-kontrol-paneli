@@ -297,6 +297,21 @@ final class ServerCard
     }
 
     /**
+     * Executes a command on the SSH connection safely supporting exec/run.
+     */
+    private static function runCmd(object $ssh, string $cmd): string
+    {
+        if (method_exists($ssh, 'exec')) {
+            return (string)$ssh->exec($cmd);
+        }
+        if (method_exists($ssh, 'run')) {
+            $r = $ssh->run($cmd);
+            return is_array($r) ? (string)($r['out'] ?? '') : (string)$r;
+        }
+        return '';
+    }
+
+    /**
      * Sunucu kimlik kartını salt okunur komutlarla toplar.
      */
     public static function collect(?object $ssh = null, bool $maskIps = true): array
@@ -314,15 +329,15 @@ final class ServerCard
         }
 
         // Salt okunur sorgular
-        $uname = (string)$ssh->exec('uname -srm 2>/dev/null');
-        $fbVer = (string)$ssh->exec('freebsd-version -ku 2>/dev/null || true');
-        $sysctl = (string)$ssh->exec('sysctl -n hw.model hw.ncpu hw.physmem 2>/dev/null');
-        $df = (string)$ssh->exec('df -k 2>/dev/null');
-        $ifconfig = (string)$ssh->exec('ifconfig 2>/dev/null');
-        $pkg = (string)$ssh->exec('pkg info 2>/dev/null');
-        $sockstat = (string)$ssh->exec('sockstat -4l 2>/dev/null');
-        $cron = (string)$ssh->exec('crontab -l 2>/dev/null');
-        $mysqlVer = (string)$ssh->exec('mysql --version 2>/dev/null || mysqld --version 2>/dev/null');
+        $uname = self::runCmd($ssh, 'uname -srm 2>/dev/null');
+        $fbVer = self::runCmd($ssh, 'freebsd-version -ku 2>/dev/null || true');
+        $sysctl = self::runCmd($ssh, 'sysctl -n hw.model hw.ncpu hw.physmem 2>/dev/null');
+        $df = self::runCmd($ssh, 'df -k 2>/dev/null');
+        $ifconfig = self::runCmd($ssh, 'ifconfig 2>/dev/null');
+        $pkg = self::runCmd($ssh, 'pkg info 2>/dev/null');
+        $sockstat = self::runCmd($ssh, 'sockstat -4l 2>/dev/null');
+        $cron = self::runCmd($ssh, 'crontab -l 2>/dev/null');
+        $mysqlVer = self::runCmd($ssh, 'mysql --version 2>/dev/null || mysqld --version 2>/dev/null');
 
         $osKernel = self::parseOsKernel($uname, $fbVer);
         $cpuRam = self::parseCpuRam($sysctl);
@@ -355,8 +370,8 @@ final class ServerCard
             $binPath = "{$base}/{$rel}/{$binName}";
 
             // stat & sha256
-            $binStat = trim((string)$ssh->exec('stat -f "%z %m" ' . Ssh::q($binPath) . ' 2>/dev/null'));
-            $binHash = trim((string)$ssh->exec('sha256 -q ' . Ssh::q($binPath) . ' 2>/dev/null || sha256sum ' . Ssh::q($binPath) . ' 2>/dev/null | awk \'{print $1}\''));
+            $binStat = trim(self::runCmd($ssh, 'stat -f "%z %m" ' . Ssh::q($binPath) . ' 2>/dev/null'));
+            $binHash = trim(self::runCmd($ssh, 'sha256 -q ' . Ssh::q($binPath) . ' 2>/dev/null || sha256sum ' . Ssh::q($binPath) . ' 2>/dev/null | awk \'{print $1}\''));
 
             $size = 0;
             $mtime = 0;
@@ -377,7 +392,7 @@ final class ServerCard
             // Yapılandırma dosyaları (YALNIZCA dosya yolu ve sha256, içerik YOK)
             $cfgName = ($c['kind'] === 'db') ? 'conf.txt' : 'CONFIG';
             $cfgPath = "{$base}/{$rel}/{$cfgName}";
-            $cfgHash = trim((string)$ssh->exec('sha256 -q ' . Ssh::q($cfgPath) . ' 2>/dev/null || sha256sum ' . Ssh::q($cfgPath) . ' 2>/dev/null | awk \'{print $1}\''));
+            $cfgHash = trim(self::runCmd($ssh, 'sha256 -q ' . Ssh::q($cfgPath) . ' 2>/dev/null || sha256sum ' . Ssh::q($cfgPath) . ' 2>/dev/null | awk \'{print $1}\''));
             if ($cfgHash !== '') {
                 $configs[] = [
                     'path' => "{$rel}/{$cfgName}",
@@ -389,8 +404,8 @@ final class ServerCard
         // Quest ve locale dosya sayıları
         $questDir = !empty($profile) ? Profile::get('quest', $profile) : "{$base}/share/locale/turkey/quest";
         $localeDir = !empty($profile) ? Profile::get('share', $profile) . '/locale/turkey' : "{$base}/share/locale/turkey";
-        $questCount = (int)trim((string)$ssh->exec('find ' . Ssh::q($questDir) . ' -type f 2>/dev/null | wc -l'));
-        $localeCount = (int)trim((string)$ssh->exec('find ' . Ssh::q($localeDir) . ' -type f 2>/dev/null | wc -l'));
+        $questCount = (int)trim(self::runCmd($ssh, 'find ' . Ssh::q($questDir) . ' -type f 2>/dev/null | wc -l'));
+        $localeCount = (int)trim(self::runCmd($ssh, 'find ' . Ssh::q($localeDir) . ' -type f 2>/dev/null | wc -l'));
 
         $panelVer = defined('M2\Config::VERSION') ? Config::VERSION : '1.0.0';
 
