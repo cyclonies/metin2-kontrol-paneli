@@ -117,7 +117,7 @@ final class Operations
        ===================================================================== */
 
     /** Scans the server root and core folders for .core dump files. */
-    public static function crashList(Ssh $ssh): array
+    public static function crashList(object $ssh): array
     {
         $p = Servers::profile($ssh->server);
         $root = Profile::get('root', $p);
@@ -168,7 +168,7 @@ final class Operations
     }
 
     /** Runs GDB batch backtrace on a selected core file. */
-    public static function crashAnalyze(Ssh $ssh, string $coreFile): array
+    public static function crashAnalyze(object $ssh, string $coreFile): array
     {
         $p = Servers::profile($ssh->server);
         $root = Profile::get('root', $p);
@@ -239,6 +239,301 @@ final class Operations
 
         $ssh->run('rm -f ' . Ssh::q($coreFile), 10);
         Audit::log('crash.delete', $actor, $coreFile);
+    }
+
+    /**
+     * GDB veya LLDB çıktısından ilk 5 çerçeveyi ayrıştırır, adres ve argümanları normalize ederek imza (hash) üretir (pure).
+     */
+    public static function crashSignature(string $rawBt): array
+    {
+        $lines = preg_split('/\R/', $rawBt) ?: [];
+        $frames = [];
+
+        foreach ($lines as $line) {
+            $line = trim($line);
+            if ($line === '') continue;
+
+            if (preg_match('/^(?:\*?\s*frame\s+)?#(\d+)[:\s]+(?:0x[0-9a-fA-F]+\s+(?:in\s+)?)?(?:[A-Za-z0-9_.-]+`\s*)?([^\n]+)/', $line, $m)) {
+                $idx = (int) $m[1];
+                if ($idx > 4) {
+                    continue; // yalnızca ilk 5 çerçeve (0-4)
+                }
+
+                $frameContent = trim($m[2]);
+
+                // 1. Parametre içeriğini parantez içine indirge: (...) -> ()
+                $normalized = preg_replace('/\([^)]*\)/', '()', $frameContent);
+                // 2. Kalan hex adresleri normalize et: 0x123 -> 0x...
+                $normalized = preg_replace('/0x[0-9a-fA-F]+/', '0x...', $normalized);
+                // 3. Satır numaralarını normalize et: :123 -> :#
+                $normalized = preg_replace('/:\d+\b/', ':#', $normalized);
+                // 4. Fazla boşlukları temizle
+                $normalized = preg_replace('/\s+/', ' ', trim($normalized));
+
+                $frames[$idx] = $normalized;
+            }
+        }
+
+        ksort($frames);
+        $topFrame = $frames[0] ?? 'unknown_frame';
+
+        if (empty($frames)) {
+            if (preg_match('/(SIG[A-Z0-9_]+)/i', $rawBt, $sm)) {
+                $topFrame = $sm[1];
+            } else {
+                $topFrame = 'generic_crash';
+            }
+            $frames[] = $topFrame;
+        }
+
+        $canonical = implode('|', array_slice($frames, 0, 5));
+        $signature = hash('sha256', $canonical);
+
+        return [
+            'signature' => $signature,
+            'top_frame' => $topFrame,
+            'frames' => array_values($frames),
+            'canonical' => $canonical,
+        ];
+    }
+
+    /**
+     * Dizin yolundan servis adını (core adını) tahmin eder.
+     */
+    public static function guessServiceForCore(string $dir, array $p): string
+    {
+        $srv = Profile::get('srv', $p);
+        $root = Profile::get('root', $p);
+
+        $cleanDir = str_replace(['\\', '//'], '/', $dir);
+        $cleanSrv = str_replace(['\\', '//'], '/', $srv);
+        $cleanRoot = str_replace(['\\', '//'], '/', $root);
+
+        $rel = ltrim(str_replace([$cleanSrv, $cleanRoot], '', $cleanDir), '/');
+        $base = basename($rel);
+
+        if ($base === 'db') return 'db';
+        if ($base === 'auth') return 'auth';
+
+        return str_replace('/', '_', $rel) ?: 'game';
+    }
+
+    /**
+     * Yeni bir çökme olayını DB'ye işler ve ilgili grubu günceller.
+     */
+    public static function recordCrashEvent(
+        string $signature,
+        string $corePath,
+        string $service,
+        int $crashedAt,
+        string $topFrame,
+        string $signalName,
+        string $rawOutput
+    ): array {
+        if (!Db::configured()) {
+            return ['recorded' => false];
+        }
+
+        $now = time();
+
+        // Son deploy / güncelleme zamanı
+        $lastDeploy = 0;
+        try {
+            $lastRow = Db::one("SELECT MAX(installed_at) as last_deploy FROM update_history WHERE status = 'installed'");
+            $lastDeploy = (int) ($lastRow['last_deploy'] ?? 0);
+        } catch (\Throwable) {}
+
+        $isAfterDeploy = ($crashedAt >= $lastDeploy) ? 1 : 0;
+
+        // Grup var mı?
+        $group = Db::one('SELECT * FROM crash_groups WHERE signature = ?', [$signature]);
+        if ($group) {
+            $groupId = (int) $group['id'];
+            $newCount = ((int) $group['count']) + 1;
+            Db::exec(
+                'UPDATE crash_groups SET count = count + 1, last_seen = ?, updated_at = ? WHERE id = ?',
+                [max((int) $group['last_seen'], $crashedAt), $now, $groupId]
+            );
+        } else {
+            Db::insert('crash_groups', [
+                'signature' => $signature,
+                'first_seen' => $crashedAt,
+                'last_seen' => $crashedAt,
+                'count' => 1,
+                'service' => $service,
+                'status' => 'open',
+                'top_frame' => mb_substr($topFrame, 0, 255),
+                'signal_name' => mb_substr($signalName, 0, 64),
+                'sample_output' => mb_substr($rawOutput, 0, 8000),
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+            $group = Db::one('SELECT * FROM crash_groups WHERE signature = ?', [$signature]);
+            $groupId = (int) ($group['id'] ?? 1);
+            $newCount = 1;
+        }
+
+        // Event kaydı
+        Db::insert('crash_events', [
+            'group_id' => $groupId,
+            'core_path' => $corePath,
+            'service' => $service,
+            'crashed_at' => $crashedAt,
+            'is_after_deploy' => $isAfterDeploy,
+            'created_at' => $now,
+        ]);
+
+        // Tekrar eden çökme eşiği kontrolü
+        $threshold = (int) (Settings::get('crash_repeat_threshold') ?: 3);
+        if ($newCount >= $threshold) {
+            Events::record(
+                Events::TYPE_SERVICE_DOWN,
+                Events::SEV_CRITICAL,
+                "crash:group:{$signature}",
+                "Tekrarlayan çökme tespit edildi ({$newCount} kez): {$service} - {$topFrame}",
+                'stable',
+                'crashing',
+                ['signature' => $signature, 'count' => $newCount, 'service' => $service, 'top_frame' => $topFrame]
+            );
+        }
+
+        return [
+            'group_id' => $groupId,
+            'signature' => $signature,
+            'count' => $newCount,
+            'is_after_deploy' => $isAfterDeploy,
+        ];
+    }
+
+    /**
+     * Gruplanmış çökme listesini, günlük trendi ve temizlik öneri metinlerini döner.
+     */
+    public static function listCrashGroups(array $filters = []): array
+    {
+        if (!Db::configured()) {
+            return ['groups' => [], 'trend' => [], 'total_crashes' => 0];
+        }
+
+        $where = [];
+        $params = [];
+
+        if (!empty($filters['status'])) {
+            $where[] = 'status = ?';
+            $params[] = $filters['status'];
+        }
+        if (!empty($filters['service'])) {
+            $where[] = 'service = ?';
+            $params[] = $filters['service'];
+        }
+
+        $sql = 'SELECT * FROM crash_groups';
+        if ($where) {
+            $sql .= ' WHERE ' . implode(' AND ', $where);
+        }
+        $sql .= ' ORDER BY last_seen DESC LIMIT 100';
+
+        $groups = Db::all($sql, $params);
+
+        // Günlük trend hesapla (son 7 gün)
+        $sevenDaysAgo = time() - (7 * 86400);
+        $events = Db::all('SELECT crashed_at FROM crash_events WHERE crashed_at >= ?', [$sevenDaysAgo]);
+        $trend = [];
+        for ($i = 6; $i >= 0; $i--) {
+            $dayKey = date('Y-m-d', time() - ($i * 86400));
+            $trend[$dayKey] = 0;
+        }
+        foreach ($events as $ev) {
+            $dk = date('Y-m-d', (int) $ev['crashed_at']);
+            if (isset($trend[$dk])) {
+                $trend[$dk]++;
+            }
+        }
+
+        // Temizlik için kopyalanabilir öneri metni üret (panel kendiliğinden silmez)
+        foreach ($groups as &$g) {
+            $g['id'] = (int) $g['id'];
+            $g['count'] = (int) $g['count'];
+            $g['first_seen'] = (int) $g['first_seen'];
+            $g['last_seen'] = (int) $g['last_seen'];
+            $g['cleanup_suggestion'] = "rm -f /usr/game/cores/{$g['service']}/*.core";
+        }
+        unset($g);
+
+        return [
+            'groups' => $groups,
+            'trend' => $trend,
+            'total_crashes' => count($events),
+        ];
+    }
+
+    /**
+     * Çökme grubunun durumunu (open, incelendi, kabul) günceller.
+     */
+    public static function updateCrashGroupStatus(string $signature, string $status, array $actor): array
+    {
+        if (!in_array($status, ['open', 'incelendi', 'kabul'], true)) {
+            throw ApiError::validation('status', 'Geçersiz çökme durumu. (open, incelendi, kabul)');
+        }
+
+        $group = Db::one('SELECT * FROM crash_groups WHERE signature = ?', [$signature]);
+        if (!$group) {
+            throw ApiError::notFound('Çökme grubu bulunamadı.');
+        }
+
+        Db::exec('UPDATE crash_groups SET status = ?, updated_at = ? WHERE signature = ?', [$status, time(), $signature]);
+        Audit::log('crash.status_update', $actor, $signature, ['status' => $status]);
+
+        return ['signature' => $signature, 'status' => $status];
+    }
+
+    /**
+     * Sunucudaki core dosyalarını okur, imzalarını çıkarır ve gruplar (core dosyalarını ASLA SİLMEZ/TAŞIMAZ).
+     */
+    public static function scanAndGroupCrashes(object $ssh): array
+    {
+        $p = Servers::profile($ssh->server);
+        $list = self::crashList($ssh);
+        $cores = $list['cores'] ?? [];
+        $processed = [];
+
+        foreach ($cores as $c) {
+            $path = (string) $c['path'];
+            $mtime = (int) $c['mtime'];
+
+            // Daha önce bu zaman damgasıyla işlendi mi?
+            if (Db::configured()) {
+                $exists = Db::one('SELECT id FROM crash_events WHERE core_path = ? AND crashed_at = ?', [$path, $mtime]);
+                if ($exists) {
+                    continue;
+                }
+            }
+
+            try {
+                $analysis = self::crashAnalyze($ssh, $path);
+                $sig = self::crashSignature($analysis['output']);
+                $svc = self::guessServiceForCore(dirname($path), $p);
+
+                $rec = self::recordCrashEvent(
+                    $sig['signature'],
+                    $path,
+                    $svc,
+                    $mtime,
+                    $sig['top_frame'],
+                    $analysis['signal'],
+                    $analysis['output']
+                );
+                $processed[] = $rec;
+            } catch (\Throwable) {
+                // Analiz hatası olursa diğer çekirdeklere devam et
+            }
+        }
+
+        return [
+            'ok' => true,
+            'processed' => $processed,
+            'scanned_count' => count($cores),
+            'grouped_count' => count($processed),
+        ];
     }
 
     /* =====================================================================

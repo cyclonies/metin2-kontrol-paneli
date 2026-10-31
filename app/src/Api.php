@@ -842,6 +842,22 @@ final class Api
                 $file = $in()->str('file', 1, 500, 'Core dosyası');
                 return Operations::crashAiDiagnose($ssh, $file, $u);
             }],
+            'GET ops/crashes/groups' => ['perm' => 'logs.read', 'fn' => function () {
+                $status = Request::query('status', '');
+                $service = Request::query('service', '');
+                $filters = array_filter(['status' => $status, 'service' => $service]);
+                return Operations::listCrashGroups($filters);
+            }],
+            'POST ops/crashes/group-status' => ['perm' => 'logs.clear', 'fn' => function (array $u) use ($in) {
+                $i = $in();
+                $sig = $i->str('signature', 1, 64, 'İmza');
+                $status = $i->enum('status', ['open', 'incelendi', 'kabul'], 'Durum');
+                return Operations::updateCrashGroupStatus($sig, $status, $u);
+            }],
+            'POST ops/crashes/group-scan' => ['perm' => 'logs.read', 'fn' => function (array $u) {
+                $ssh = Ssh::connect(null, null, $u);
+                return Operations::scanAndGroupCrashes($ssh);
+            }],
             'POST ops/quest/compile' => ['perm' => 'files.write', 'fn' => fn(array $u) => Operations::questCompile(Ssh::connect(null, null, $u), $in()->str('file', 1, 250, 'Quest dosyası'), $u)],
             'GET ops/quest/list' => ['perm' => 'files.read', 'fn' => fn() => Operations::questList(Ssh::connect())],
             'GET ops/quest/read' => ['perm' => 'files.read', 'fn' => fn(array $u) => Operations::questRead(Ssh::connect(), $q()->str('file', 1, 250, 'Dosya'), $u)],

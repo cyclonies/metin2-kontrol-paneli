@@ -557,6 +557,35 @@ $e = [Page::class, 'e'];
 
         <!-- Tab 2: Core Dumps -->
         <div id="pane-core-dumps" hidden>
+          <div class="card card--flush mb-3" id="crash-groups-card">
+            <div class="card__head">
+              <div>
+                <h2>Çökme Grupları (Kök Neden Analizi)</h2>
+                <p class="muted sm">Benzer çağrı yığını (call stack) imzasına sahip çökmeler kök nedenlerine göre gruplanır.</p>
+              </div>
+              <div>
+                <button class="btn btn--secondary btn--sm" id="btn-scan-crash-groups"><i data-i="refresh"></i><span>Grupları Tara</span></button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="table">
+                <thead>
+                  <tr>
+                    <th>Servis / İmza</th>
+                    <th>En Üst Çerçeve</th>
+                    <th>Tekrar</th>
+                    <th>İlk / Son Görülme</th>
+                    <th>Durum</th>
+                    <th class="ta-r">İşlem / Öneri</th>
+                  </tr>
+                </thead>
+                <tbody id="crash-groups-list-body">
+                  <tr><td colspan="6" class="muted ta-c">Çökme grupları yükleniyor…</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
           <div class="card card--flush">
             <div class="card__head"><div><h2>Sunucudaki Core Dump Dosyaları</h2><p class="muted sm">GDB ile stacktrace ve çökme analizi yapabilirsiniz.</p></div></div>
             <div class="table-wrap">

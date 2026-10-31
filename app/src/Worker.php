@@ -166,6 +166,7 @@ final class Worker
             'temp_cleanup' => self::tempCleanupTask(),
             'report_generation' => self::reportGenerationTask(),
             'protection_audit' => self::protectionAuditTask(),
+            'crash_group_scan' => self::crashGroupScanTask(),
             default => throw new \InvalidArgumentException("Bilinmeyen görev işleyicisi: {$handler}"),
         };
     }
@@ -516,6 +517,29 @@ final class Worker
             return [
                 'ok' => true,
                 'findings_count' => count($p['findings'] ?? []) + count($l['findings'] ?? []) + count($s['findings'] ?? []),
+            ];
+        } catch (\Throwable $e) {
+            return ['ok' => false, 'error' => self::maskSecrets($e->getMessage())];
+        }
+    }
+
+    /**
+     * 30 dakikada bir pasif olarak yeni core dosyalarını tarar ve gruplar (core silmez).
+     */
+    public static function crashGroupScanTask(): array
+    {
+        $server = Servers::get();
+        if (empty($server['host'])) {
+            return ['ok' => false, 'message' => 'Sunucu yapılandırılmadı.'];
+        }
+
+        $systemActor = ['id' => null, 'username' => 'system:worker', 'role' => 'admin'];
+        try {
+            $ssh = Ssh::connect(null, null, $systemActor);
+            $res = Operations::scanAndGroupCrashes($ssh);
+            return [
+                'ok' => true,
+                'scanned' => count($res['processed'] ?? []),
             ];
         } catch (\Throwable $e) {
             return ['ok' => false, 'error' => self::maskSecrets($e->getMessage())];

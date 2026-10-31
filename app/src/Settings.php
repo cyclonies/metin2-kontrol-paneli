@@ -48,6 +48,7 @@ final class Settings
         'update_last_check_error' => '',
         'update_last_successful_check_at' => '',
         'backup_recovery_public_key' => '',
+        'crash_repeat_threshold' => 3,
     ];
 
     private const ENCRYPTED = [

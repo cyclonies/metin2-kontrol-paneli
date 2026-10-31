@@ -80,6 +80,11 @@ final class Db
         return $row === false ? null : $row;
     }
 
+    public static function row(string $sql, array $params = []): ?array
+    {
+        return self::one($sql, $params);
+    }
+
     public static function value(string $sql, array $params = []): mixed
     {
         $st = self::pdo()->prepare($sql);
@@ -465,6 +470,39 @@ final class Db
                     UNIQUE KEY uq_core_stop (core_name),
                     KEY idx_manual_stops_expires (expires_at)
                 ) $o",
+            ],
+            12 => [
+                "CREATE TABLE IF NOT EXISTS crash_groups (
+                    id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                    signature VARCHAR(64) NOT NULL,
+                    first_seen BIGINT NOT NULL,
+                    last_seen BIGINT NOT NULL,
+                    count INT UNSIGNED NOT NULL DEFAULT 1,
+                    service VARCHAR(64) NOT NULL,
+                    status ENUM('open','incelendi','kabul') NOT NULL DEFAULT 'open',
+                    top_frame VARCHAR(255) NOT NULL DEFAULT '',
+                    signal_name VARCHAR(64) NOT NULL DEFAULT '',
+                    sample_output TEXT NULL,
+                    created_at BIGINT NOT NULL,
+                    updated_at BIGINT NOT NULL,
+                    UNIQUE KEY uq_crash_sig (signature),
+                    KEY idx_crash_groups_status (status),
+                    KEY idx_crash_groups_last (last_seen)
+                ) $o",
+                "CREATE TABLE IF NOT EXISTS crash_events (
+                    id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                    group_id INT UNSIGNED NOT NULL,
+                    core_path VARCHAR(500) NOT NULL,
+                    service VARCHAR(64) NOT NULL,
+                    crashed_at BIGINT NOT NULL,
+                    is_after_deploy TINYINT(1) NOT NULL DEFAULT 0,
+                    created_at BIGINT NOT NULL,
+                    KEY idx_crash_events_group (group_id),
+                    KEY idx_crash_events_time (crashed_at)
+                ) $o",
+                "INSERT INTO scheduled_tasks (name, handler, active, interval_sec, next_run_at, created_at, updated_at)
+                 VALUES ('crash_group_scan', 'crash_group_scan', 0, 1800, 0, UNIX_TIMESTAMP(), UNIX_TIMESTAMP())
+                 ON DUPLICATE KEY UPDATE updated_at = UNIX_TIMESTAMP()",
             ],
         ];
     }

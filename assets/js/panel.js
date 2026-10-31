@@ -4614,6 +4614,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       $('#btn-clear-all-syserr')?.addEventListener('click', () => this.clearAllSyserr());
       $('#watchdog-toggle')?.addEventListener('change', e => this.toggleWatchdog(e.target.checked));
       $('#btn-gdb-ai')?.addEventListener('click', () => this.askGdbAi());
+      $('#btn-scan-crash-groups')?.addEventListener('click', () => this.scanCrashGroups());
     },
 
     setTab(tab) {
@@ -4723,7 +4724,106 @@ document.addEventListener('DOMContentLoaded', async () => {
       } catch (e) { fail(e); }
     },
 
-    async loadCrashes() {
+        async loadCrashGroups() {
+      const body = $('#crash-groups-list-body');
+      if (!body) return;
+      try {
+        const r = await Api.get('ops/crashes/groups');
+        const groups = r.groups || [];
+        if (!groups.length) {
+          body.innerHTML = '<tr><td colspan="6" class="muted ta-c">Henüz gruplanmış çökme kaydı bulunmuyor.</td></tr>';
+          return;
+        }
+
+        body.innerHTML = groups.map(g => {
+          const firstSeenStr = g.first_seen ? new Date(g.first_seen * 1000).toLocaleString('tr-TR') : '—';
+          const lastSeenStr = g.last_seen ? new Date(g.last_seen * 1000).toLocaleString('tr-TR') : '—';
+          const cleanCmd = `rm -f /usr/game/cores/${g.service || 'game'}/*.core`;
+          const shortSig = (g.signature || '').substring(0, 8);
+          return `<tr>
+            <td>
+              <span class="badge badge--warning">${esc(g.service || 'game')}</span>
+              <br><small class="mono muted" title="${esc(g.signature)}">${esc(shortSig)}…</small>
+            </td>
+            <td>
+              <code class="sm" title="${esc(g.top_frame || '')}">${esc(g.top_frame || '—')}</code>
+              ${g.signal_name ? `<br><small class="text-danger">${esc(g.signal_name)}</small>` : ''}
+            </td>
+            <td>
+              <span class="badge ${g.count >= 3 ? 'badge--danger' : 'badge--info'}">${g.count} kez</span>
+            </td>
+            <td class="sm muted">
+              <div>İlk: ${esc(firstSeenStr)}</div>
+              <div>Son: ${esc(lastSeenStr)}</div>
+            </td>
+            <td>
+              <select class="input input--sm crash-group-status-sel" data-sig="${esc(g.signature)}">
+                <option value="open" ${g.status === 'open' ? 'selected' : ''}>Açık</option>
+                <option value="incelendi" ${g.status === 'incelendi' ? 'selected' : ''}>İncelendi</option>
+                <option value="kabul" ${g.status === 'kabul' ? 'selected' : ''}>Kabul Edildi</option>
+              </select>
+            </td>
+            <td class="ta-r nowrap">
+              <div class="table-actions">
+                ${g.sample_output ? `<button class="btn btn--secondary btn--sm" data-view-sample="${esc(g.signature)}" title="Örnek Backtrace Çıktısı">${icon('file-text')}<span>Backtrace</span></button>` : ''}
+                <button class="btn btn--secondary btn--sm" data-copy-clean="${esc(cleanCmd)}" title="Temizlik komutunu kopyala">${icon('copy')}<span>Temizlik Önerisi</span></button>
+              </div>
+            </td>
+          </tr>`;
+        }).join('');
+
+        $('.crash-group-status-sel', body).forEach(sel => {
+          sel.addEventListener('change', async (e) => {
+            const sig = e.target.dataset.sig;
+            const newStatus = e.target.value;
+            try {
+              await Api.post('ops/crashes/group-status', { signature: sig, status: newStatus });
+              toast('Çökme durumu güncellendi.', { type: 'success' });
+            } catch (err) {
+              fail(err);
+            }
+          });
+        });
+
+        $('[data-copy-clean]', body).forEach(b => {
+          b.addEventListener('click', () => {
+            if (navigator.clipboard) {
+              navigator.clipboard.writeText(b.dataset.copyClean);
+            }
+            toast('Temizlik komutu panoya kopyalandı:\n' + b.dataset.copyClean, { type: 'info' });
+          });
+        });
+
+        $('[data-view-sample]', body).forEach(b => {
+          b.addEventListener('click', () => {
+            const g = groups.find(x => x.signature === b.dataset.viewSample);
+            if (!g) return;
+            dialog({
+              title: `Örnek Backtrace: ${g.service} (${(g.signature || '').substring(0, 8)})`,
+              body: `<div class="p-2"><pre class="job-mini__log" style="max-height:400px;overflow:auto;">${esc(g.sample_output || 'Backtrace bulunamadı.')}</pre></div>`,
+              ok: 'Kapat'
+            });
+          });
+        });
+      } catch (e) {
+        body.innerHTML = `<tr><td colspan="6" class="text-danger ta-c">${esc(e.message)}</td></tr>`;
+      }
+    },
+
+    async scanCrashGroups() {
+      try {
+        toast('Çökmeler taranıyor ve gruplanıyor…', { type: 'info' });
+        const r = await Api.post('ops/crashes/group-scan');
+        toast(`Tarama tamamlandı: ${r.scanned_count || 0} core analiz edildi, ${r.grouped_count || 0} grup güncellendi.`, { type: 'success' });
+        await this.loadCrashGroups();
+        await this.loadCrashes();
+      } catch (e) {
+        fail(e);
+      }
+    },
+
+async loadCrashes() {
+      this.loadCrashGroups();
       const body = $('#crashes-list-body');
       body.innerHTML = '<tr><td colspan="5" class="muted ta-c">Core dump dosyaları aranıyor…</td></tr>';
       try {

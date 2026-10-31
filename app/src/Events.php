@@ -103,7 +103,7 @@ final class Events
         if (Db::configured()) {
             try {
                 // Açık veya incelenmekte olan aynı tip ve kaynaktaki olayı bul
-                $existing = Db::row(
+                $existing = Db::one(
                     'SELECT id, repeat_count, first_seen_at, last_seen_at, status FROM events WHERE type = ? AND source = ? AND status IN (?, ?) ORDER BY id DESC LIMIT 1',
                     [$type, $source, self::STATUS_OPEN, self::STATUS_ACKNOWLEDGED]
                 );
@@ -209,7 +209,7 @@ final class Events
             return false;
         }
 
-        $row = Db::row('SELECT meta FROM events WHERE id = ?', [$id]);
+        $row = Db::one('SELECT meta FROM events WHERE id = ?', [$id]);
         $meta = $row && !empty($row['meta']) ? (json_decode((string) $row['meta'], true) ?: []) : [];
         if ($note !== null) {
             $meta['resolution_note'] = $note;
