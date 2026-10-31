@@ -3414,7 +3414,7 @@ Status.acting = true;
         ${d.pf.enabled ? '' : `<div class="result result--error sec-callout"><span class="result__icon">${icon('alert')}</span><div><strong>Güvenlik duvarı kapalı — sunucudaki her port internete açık.</strong><br>Veritabanı (3306), oyun içi P2P portları ve diğer servisler dışarıdan erişilebilir; flood saldırısına karşı sınır yok. PF penceresinden Metin2 kurallarını tek tıkla uygulayabilirsiniz (kilitlenmeye karşı 2 dakikalık geri alma korumasıyla).<div class="b-actions" style="margin:8px 0 0"><a class="btn btn--primary btn--sm" href="#sec-pf">${icon('shield')}Güvenlik duvarını kur</a></div></div></div>`}
         <div class="sec-grid">
           <div class="card"><div class="card__head"><div><h2>SSH’ye şifre deneyen IP’ler</h2><p class="muted sm">/var/log/auth.log · panelin kendi adresi: <code>${esc(d.panel_ip || '—')}</code></p></div></div>
-            ${this.ipTable(d.auth.attackers, [['IP', r => `<code>${esc(r.ip)}</code>`], ['Deneme', r => r.count, 'mono'], ['Son', r => esc(r.last), 'muted']], true)}</div>
+            ${this.ipTable(d.auth.attackers, [['IP', r => `<code>${esc(r.ip)}</code>`], ['Deneme', r => r.count, 'mono'], ['Son', r => esc(trSyslogDate(r.last)), 'muted']], true)}</div>
           <div class="card"><div class="card__head"><div><h2>Oyun portlarına en çok bağlanan IP’ler</h2><p class="muted sm">Şu anki bağlantılar (sockstat). Tek IP’den çok sayıda bağlantı flood işareti olabilir.</p></div></div>
             ${this.ipTable(d.connections, [['IP', r => `<code>${esc(r.ip)}</code>`], ['Port', r => r.port, 'mono'], ['Bağlantı', r => r.count, 'mono']], true)}</div>
         </div>

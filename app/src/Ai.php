@@ -316,14 +316,20 @@ TXT;
 
         if (function_exists('curl_init')) {
             $ch = curl_init($url);
-            curl_setopt_array($ch, [
+            $opts = [
                 CURLOPT_POST => true,
                 CURLOPT_POSTFIELDS => $body,
                 CURLOPT_HTTPHEADER => $headers,
                 CURLOPT_RETURNTRANSFER => true,
-                CURLOPT_TIMEOUT => 120,
+                CURLOPT_TIMEOUT => 90,
                 CURLOPT_CONNECTTIMEOUT => 15,
-            ]);
+                CURLOPT_IPRESOLVE => CURL_IPRESOLVE_V4,
+            ];
+            $ca = dirname(__DIR__, 2) . '/storage/cacert.pem';
+            if (is_file($ca)) {
+                $opts[CURLOPT_CAINFO] = $ca;
+            }
+            curl_setopt_array($ch, $opts);
             $raw = curl_exec($ch);
             $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
             $err = curl_error($ch);

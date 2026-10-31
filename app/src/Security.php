@@ -115,8 +115,15 @@ SH;
             }
         }
         $attackers = [];
+        $trMonths = [
+            'Jan' => 'Ocak', 'Feb' => 'Şubat', 'Mar' => 'Mart', 'Apr' => 'Nisan', 'May' => 'Mayıs', 'Jun' => 'Haziran',
+            'Jul' => 'Temmuz', 'Aug' => 'Ağustos', 'Sep' => 'Eylül', 'Oct' => 'Ekim', 'Nov' => 'Kasım', 'Dec' => 'Aralık'
+        ];
         foreach ($sec['AUTH'] ?? [] as $l) {
-            if (preg_match('/^(\d+) (\S+) (.+)$/', $l, $m)) {
+            if (preg_match('/^(\d+) (\S+) ([A-Za-z]{3})\s+(\d+)\s+(\d{2}:\d{2}:\d{2})$/', $l, $m)) {
+                $trM = $trMonths[$m[3]] ?? $m[3];
+                $attackers[] = ['ip' => $m[2], 'count' => (int) $m[1], 'last' => "{$m[4]} {$trM} {$m[5]}"];
+            } elseif (preg_match('/^(\d+) (\S+) (.+)$/', $l, $m)) {
                 $attackers[] = ['ip' => $m[2], 'count' => (int) $m[1], 'last' => $m[3]];
             }
         }

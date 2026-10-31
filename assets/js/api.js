@@ -210,6 +210,18 @@ function timeAgo(ts) {
   return new Date(ts * 1000).toLocaleDateString('tr-TR', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
+function trSyslogDate(str) {
+  if (!str || typeof str !== 'string') return str || '—';
+  const m = str.match(/^([A-Za-z]{3})\s+(\d+)\s+(\d{2}:\d{2}:\d{2})$/);
+  if (!m) return str;
+  const months = {
+    Jan: 'Ocak', Feb: 'Şubat', Mar: 'Mart', Apr: 'Nisan', May: 'Mayıs', Jun: 'Haziran',
+    Jul: 'Temmuz', Aug: 'Ağustos', Sep: 'Eylül', Oct: 'Ekim', Nov: 'Kasım', Dec: 'Aralık'
+  };
+  const trM = months[m[1]] || m[1];
+  return `${m[2]} ${trM} ${m[3]}`;
+}
+
 function avatarHTML(user, cls = '') {
   if (!user) return `<span class="avatar ${cls}">?</span>`;
   if (user.avatar_url) return `<span class="avatar avatar--img ${cls}"><img src="${esc(user.avatar_url)}" alt="" loading="lazy"></span>`;
