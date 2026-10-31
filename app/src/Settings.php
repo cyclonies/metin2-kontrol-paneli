@@ -52,6 +52,8 @@ final class Settings
         'process_sample_retention_days' => 7,
         'leak_slope_threshold_mb_per_hour' => 50,
         'leak_min_samples' => 6,
+        'disk_warn_pct' => 80,
+        'disk_crit_pct' => 90,
     ];
 
     private const ENCRYPTED = [

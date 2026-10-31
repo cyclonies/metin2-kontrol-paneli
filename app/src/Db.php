@@ -531,6 +531,11 @@ final class Db
                  VALUES ('resource_sample', 'resource_sample', 0, 300, 0, UNIX_TIMESTAMP(), UNIX_TIMESTAMP())
                  ON DUPLICATE KEY UPDATE updated_at = UNIX_TIMESTAMP()",
             ],
+            15 => [
+                "INSERT INTO scheduled_tasks (name, handler, active, interval_sec, next_run_at, created_at, updated_at)
+                 VALUES ('disk_health', 'disk_health', 0, 21600, 0, UNIX_TIMESTAMP(), UNIX_TIMESTAMP())
+                 ON DUPLICATE KEY UPDATE updated_at = UNIX_TIMESTAMP()",
+            ],
         ];
     }
 

@@ -738,6 +738,42 @@ $e = [Page::class, 'e'];
             </table>
           </div>
         </div>
+
+        <!-- Disk & ZFS Health Card -->
+        <div class="card card--flush mt-3" id="disk-health-card">
+          <div class="card__head">
+            <div>
+              <h2>Disk &amp; ZFS Sağlığı</h2>
+              <p class="muted sm">ZFS depolama havuzları, veri setleri, dosya sistemi dolulukları ve SMART donanım durumu.</p>
+            </div>
+            <div>
+              <button class="btn btn--secondary btn--sm" id="btn-refresh-disk-health"><i data-i="refresh-cw"></i><span>Diskleri Tara</span></button>
+            </div>
+          </div>
+
+          <div class="grid grid--3 p-3 gap-2" id="disk-health-summary-cards"></div>
+
+          <div class="p-3" id="disk-health-suggestion-box"></div>
+
+          <div class="table-wrap">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th>Depolama / Havuz / Mount</th>
+                  <th>Tür</th>
+                  <th>Toplam</th>
+                  <th>Kullanılan</th>
+                  <th>Boş</th>
+                  <th>Doluluk %</th>
+                  <th>Sağlık Durumu</th>
+                </tr>
+              </thead>
+              <tbody id="disk-health-table-body">
+                <tr><td colspan="7" class="muted ta-c">Disk sağlığı verileri yükleniyor…</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
       </section>
 
       <!-- ============ DIFF ============ -->

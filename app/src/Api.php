@@ -874,6 +874,14 @@ final class Api
                     'alerted_cores' => $alerted,
                 ];
             }],
+            'GET ops/disk-health' => ['perm' => 'dashboard', 'fn' => function (array $u) {
+                $ssh = Ssh::connect(null, null, $u);
+                return DiskHealth::check($ssh);
+            }],
+            'POST ops/disk-health/check' => ['perm' => 'dashboard', 'fn' => function (array $u) {
+                $ssh = Ssh::connect(null, null, $u);
+                return DiskHealth::check($ssh);
+            }],
             'GET timeline' => ['perm' => 'timeline.view', 'fn' => function () use ($q) {
                 $query = $q();
                 $filters = [

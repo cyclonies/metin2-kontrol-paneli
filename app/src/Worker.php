@@ -168,6 +168,7 @@ final class Worker
             'protection_audit' => self::protectionAuditTask(),
             'crash_group_scan' => self::crashGroupScanTask(),
             'resource_sample' => self::resourceSampleTask(),
+            'disk_health' => self::diskHealthTask(),
             default => throw new \InvalidArgumentException("Bilinmeyen görev işleyicisi: {$handler}"),
         };
     }
@@ -547,6 +548,30 @@ final class Worker
                 'sampled_cores' => count($sampled),
                 'cleaned_rows' => $cleaned,
                 'alerted_cores' => $alerted,
+            ];
+        } catch (\Throwable $e) {
+            return ['ok' => false, 'error' => self::maskSecrets($e->getMessage())];
+        }
+    }
+
+    /**
+     * ZFS, disk kapasitesi ve SMART donanım sağlığı kontrolü görevini yürütür.
+     */
+    public static function diskHealthTask(): array
+    {
+        $server = Servers::get();
+        if (empty($server['host'])) {
+            return ['ok' => false, 'message' => 'Sunucu yapılandırılmadı.'];
+        }
+
+        $systemActor = ['id' => null, 'username' => 'system:worker', 'role' => 'admin'];
+        try {
+            $ssh = Ssh::connect(null, null, $systemActor);
+            $res = DiskHealth::check($ssh);
+            return [
+                'ok' => true,
+                'findings_count' => count($res['findings'] ?? []),
+                'has_zfs' => !empty($res['has_zfs']),
             ];
         } catch (\Throwable $e) {
             return ['ok' => false, 'error' => self::maskSecrets($e->getMessage())];

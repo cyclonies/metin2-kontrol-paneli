@@ -4669,6 +4669,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         `;
 
         this.loadTrends();
+        this.loadDiskHealth();
         if (!cores.length) {
           body.innerHTML = '<tr><td colspan="6" class="muted ta-c">Yapılandırılmış çekirdek bulunamadı.</td></tr>';
           return;
@@ -5228,7 +5229,8 @@ async loadCrashes() {
     bindEvents() {
       if (this._bound) return;
       this._bound = true;
-      $('#btn-refresh-perf')?.addEventListener('click', () => this.load());
+      $('#btn-refresh-perf')?.addEventListener('click', () => { this.load(); this.loadDiskHealth(); });
+      $('#btn-refresh-disk-health')?.addEventListener('click', () => this.loadDiskHealth());
       $('#btn-sample-now')?.addEventListener('click', async () => {
         try {
           toast('Kaynak örneklemesi alınıyor…', { type: 'info' });
