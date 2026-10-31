@@ -167,6 +167,7 @@ $e = [Page::class, 'e'];
                 <div class="card__tools">
                   <span class="muted sm hide-sm" id="svc-summary"></span>
                   <button class="btn btn--primary btn--sm" id="btn-svc-start-chan" data-perm="server.control"><i data-i="play"></i><span>Kanalları Başlat</span></button>
+                  <button class="btn btn--danger-soft btn--sm" id="btn-svc-stop-chan" data-perm="server.control"><i data-i="square"></i><span>Kanalları Durdur</span></button>
                   <button class="btn btn--ghost btn--sm" id="svc-refresh"><i data-i="refresh"></i><span class="hide-sm">Yenile</span></button>
                 </div>
               </div>

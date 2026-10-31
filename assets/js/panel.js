@@ -645,7 +645,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     $('#btn-stop').disabled = !ready || s === 'stopped';
     $('#btn-restart').disabled = !ready || s === 'stopped';
     $('#btn-start').title = 'Kanalları seçerek veya tümünü başlat';
-    $('#btn-stop').title = SERVER.tokens.stop;
+    $('#btn-stop').title = 'Kanalları seçerek veya tümünü durdur';
+    const btnSvcStop = $('#btn-svc-stop-chan');
+    if (btnSvcStop) btnSvcStop.disabled = !ready || s === 'stopped';
     $('#btn-restart').title = `${SERVER.tokens.stop}  →  ${SERVER.tokens.start}`;
   }
 
@@ -1262,6 +1264,7 @@ Status.acting = true;
   }
   $$('[data-action]').forEach(b => b.addEventListener('click', () => { if (!b.disabled) serverAction(b.dataset.action); }));
   $('#btn-svc-start-chan')?.addEventListener('click', () => serverAction('start'));
+  $('#btn-svc-stop-chan')?.addEventListener('click', () => serverAction('stop'));
   $('#channel-strip')?.addEventListener('click', async e => {
     const pill = e.target.closest('[data-start-chan]');
     if (!pill) return;
@@ -4766,7 +4769,15 @@ Status.acting = true;
     },
 
     async clearAllSyserr() {
-      if (!confirm('Tüm çekirdeklerdeki syserr ve syslog hata logları sıfırlansın mı?')) return;
+      const ok = await dialog({
+        title: 'Tüm Syserr Logları Temizlensin mi?',
+        message: 'Tüm çekirdeklerdeki (auth, db, kanallar) <code>syserr.txt</code> ve hata logları sıfırlanacaktır. Bu işlem geri alınamaz.',
+        confirmText: 'Evet, Tümünü Temizle',
+        cancelText: 'Vazgeç',
+        tone: 'danger',
+        iconName: 'trash',
+      });
+      if (!ok) return;
       try {
         const r = await Api.post('ops/syserr/clear-all');
         toast(`${r.cleared_count || 'Tüm'} log dosyası temizlendi.`, { type: 'success' });
@@ -4822,7 +4833,7 @@ Status.acting = true;
           </tr>`;
         }).join('');
 
-        $('.crash-group-status-sel', body).forEach(sel => {
+        $$('.crash-group-status-sel', body).forEach(sel => {
           sel.addEventListener('change', async (e) => {
             const sig = e.target.dataset.sig;
             const newStatus = e.target.value;
@@ -4835,7 +4846,7 @@ Status.acting = true;
           });
         });
 
-        $('[data-copy-clean]', body).forEach(b => {
+        $$('[data-copy-clean]', body).forEach(b => {
           b.addEventListener('click', () => {
             if (navigator.clipboard) {
               navigator.clipboard.writeText(b.dataset.copyClean);
@@ -4844,7 +4855,7 @@ Status.acting = true;
           });
         });
 
-        $('[data-view-sample]', body).forEach(b => {
+        $$('[data-view-sample]', body).forEach(b => {
           b.addEventListener('click', () => {
             const g = groups.find(x => x.signature === b.dataset.viewSample);
             if (!g) return;
@@ -4935,7 +4946,16 @@ async loadCrashes() {
     },
 
     async deleteCore(coreFile) {
-      if (!confirm(`${coreFile.split('/').pop()} core dump dosyası silinsin mi?`)) return;
+      const fn = coreFile.split('/').pop();
+      const ok = await dialog({
+        title: 'Core Dump Dosyası Silinsin mi?',
+        message: `<code>${esc(fn)}</code> çökme döküm dosyası kalıcı olarak sunucudan silinecektir.`,
+        confirmText: 'Evet, Sil',
+        cancelText: 'Vazgeç',
+        tone: 'danger',
+        iconName: 'trash',
+      });
+      if (!ok) return;
       try {
         await Api.post('ops/crashes/delete', { file: coreFile });
         toast('Core dosyası silindi.', { type: 'success' });
@@ -4970,6 +4990,21 @@ async loadCrashes() {
     },
 
     async toggleWatchdog(enabled) {
+      if (!enabled) {
+        const ok = await dialog({
+          title: 'Watchdog Kapatılsın mı?',
+          message: 'Otomatik Watchdog kapatıldığında düşen veya çöken oyun kanalları otomatik olarak yeniden başlatılmaz.',
+          confirmText: 'Evet, Kapat',
+          cancelText: 'Vazgeç',
+          tone: 'warning',
+          iconName: 'alert',
+        });
+        if (!ok) {
+          const tog = $('#watchdog-toggle');
+          if (tog) tog.checked = true;
+          return;
+        }
+      }
       try {
         await Api.post('ops/watchdog/toggle', { enabled });
         toast(`Watchdog ${enabled ? 'etkinleştirildi (Çöken çekirdekler otomatik yeniden başlatılacak)' : 'kapatıldı'}.`, { type: 'success' });
@@ -5031,7 +5066,26 @@ async loadCrashes() {
     },
 
     async createBackup() {
-      const type = prompt('Yedek türünü seçin:\n1 - Sadece Veritabanı (db)\n2 - Sadece Oyun Dosyaları (files)\n3 - Tam Sunucu & Panel Yedeği (all)', '1');
+      const choice = await dialog({
+        title: 'Yeni Yedek Oluştur',
+        message: 'Almak istediğiniz yedek kapsamını seçin:',
+        confirmText: 'Yedeklemeyi Başlat',
+        cancelText: 'Vazgeç',
+        tone: 'primary',
+        iconName: 'archive',
+        fields: [{
+          name: 'type',
+          label: 'Yedek Türü',
+          options: [
+            { value: 'all', label: 'Tam Yedek (Veritabanı + Oyun + Ayarlar)' },
+            { value: 'db', label: 'Sadece Veritabanı (MySQL / MariaDB)' },
+            { value: 'files', label: 'Sadece Oyun Dosyaları (share / srv)' }
+          ],
+          value: 'all'
+        }]
+      });
+      if (!choice || !choice.type) return;
+      const type = choice.type;
       if (!type) return;
       const map = { '1': 'db', '2': 'files', '3': 'all', 'db': 'db', 'files': 'files', 'all': 'all' };
       const sel = map[type.trim().toLowerCase()] || 'db';
@@ -5044,7 +5098,16 @@ async loadCrashes() {
     },
 
     async restoreBackup(path) {
-      if (!confirm(`DİKKAT!\n"${path.split('/').pop()}" yedeği geri yüklenecek. Mevcut verilerin üzerine yazılabilir.\nDevam etmek istiyor musunuz?`)) return;
+      const fn = path.split('/').pop();
+      const ok = await dialog({
+        title: 'Yedek Geri Yüklensin mi?',
+        message: `<strong>DİKKAT:</strong> <code>${esc(fn)}</code> yedeği geri yüklenecektir.<br>Mevcut sunucu verilerinin üzerine yazılabilir. Devam etmek istediğinize emin misiniz?`,
+        confirmText: 'Evet, Geri Yükle',
+        cancelText: 'Vazgeç',
+        tone: 'danger',
+        iconName: 'alert',
+      });
+      if (!ok) return;
       toast('Geri yükleme yapılıyor, lütfen bekleyin…', { type: 'info' });
       try {
         await Api.post('ops/backups/restore', { path });
@@ -5053,7 +5116,16 @@ async loadCrashes() {
     },
 
     async deleteBackup(path) {
-      if (!confirm(`"${path.split('/').pop()}" yedeği kalıcı olarak silinsin mi?`)) return;
+      const fn = path.split('/').pop();
+      const ok = await dialog({
+        title: 'Yedek Silinsin mi?',
+        message: `<code>${esc(fn)}</code> yedek dosyası sunucudan kalıcı olarak silinecektir. Bu işlem geri alınamaz.`,
+        confirmText: 'Evet, Sil',
+        cancelText: 'Vazgeç',
+        tone: 'danger',
+        iconName: 'trash',
+      });
+      if (!ok) return;
       try {
         await Api.post('ops/backups/delete', { path });
         toast('Yedek silindi.', { type: 'success' });
@@ -5627,7 +5699,7 @@ async loadCrashes() {
 
         container.innerHTML = html;
 
-        $('[data-jump-screen]', container).forEach(el => {
+        $$('[data-jump-screen]', container).forEach(el => {
           el.addEventListener('click', (e) => {
             e.stopPropagation();
             const s = el.dataset.jumpScreen;
@@ -6339,7 +6411,15 @@ async loadCrashes() {
     },
 
     async deletePath(id) {
-      if (!confirm('Bu korunan yol kaydını silmek istediğinize emin misiniz?')) return;
+      const ok = await dialog({
+        title: 'Korunan Yol Silinsin mi?',
+        message: 'Bu korunan yol kaydını izleme listesinden kaldırmak istediğinize emin misiniz?',
+        confirmText: 'Evet, Kaldır',
+        cancelText: 'Vazgeç',
+        tone: 'danger',
+        iconName: 'trash',
+      });
+      if (!ok) return;
       try {
         await Api.post('protection/paths/delete', { id });
         toast('Korunan yol kaydı silindi.');
@@ -6390,7 +6470,15 @@ async loadCrashes() {
     },
 
     async approveBaseline(id) {
-      if (!confirm('Bu baseline değerini yetkili olarak onaylıyor musunuz?')) return;
+      const ok = await dialog({
+        title: 'Baseline Değerini Onayla',
+        message: 'Bu dosyanın güncel hash ve boyut değerini güvenli referans (baseline) olarak onaylıyor musunuz?',
+        confirmText: 'Onayla',
+        cancelText: 'Vazgeç',
+        tone: 'primary',
+        iconName: 'shield-check',
+      });
+      if (!ok) return;
       try {
         await Api.post('integrity/baselines/approve', { id });
         toast('Baseline onaylandı.');
@@ -6449,7 +6537,15 @@ async loadCrashes() {
     },
 
     async deleteException(id) {
-      if (!confirm('Bu istisna kuralını silmek istediğinize emin misiniz?')) return;
+      const ok = await dialog({
+        title: 'İstisna Kuralı Silinsin mi?',
+        message: 'Bu istisna kuralı silindiğinde dosya yeniden bütünlük denetimine tabi tutulacaktır.',
+        confirmText: 'Evet, Sil',
+        cancelText: 'Vazgeç',
+        tone: 'danger',
+        iconName: 'trash',
+      });
+      if (!ok) return;
       try {
         await Api.post('integrity/exceptions/delete', { id });
         toast('İstisna kuralı silindi.');
