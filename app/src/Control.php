@@ -14,7 +14,10 @@ final class Control
 {
     public const SERVER_ACTIONS = ['start', 'stop', 'restart', 'clear'];
     public const SERVICE_ACTIONS = ['start', 'stop', 'restart'];
-    public const QUICK_ACTIONS = ['quest', 'backup', 'cores'];
+    public const QUICK_ACTIONS = [
+        'quest', 'backup', 'cores',
+        'cleanall', 'db_backup', 'gen', 'search_ports', 'symlink', 'fullrestart', 'pkg_install',
+    ];
 
     /** @param array{start?: ?string, stop?: ?string} $inputs answers for menu-style start/stop scripts */
     public static function server(Ssh $ssh, string $action, array $actor, array $inputs = [], ?string $channels = null): array
@@ -626,13 +629,20 @@ final class Control
         $backupDir = Profile::get('backup', $p);
 
         $result = match ($id) {
-            'quest' => ['output' => self::foreground($ssh, 'if [ -f /usr/home/admin.sh ]; then cd /usr/home && sh admin.sh 4; elif [ -f ' . $q($questDir . '/make.sh') . ' ]; then cd ' . $q($questDir) . ' && sh make.sh; elif [ -f ' . $q($root . '/main/admin_panel.py') . ' ]; then cd ' . $q($root . '/main') . ' && python3 admin_panel.py 777; else cd ' . $q($questDir) . ' && if [ -r quest_list ]; then rm -rf object && mkdir object && while read l; do [ -n "$l" ] && ./qc "$l"; done < quest_list; fi; fi', 300)],
+            'quest' => ['output' => self::foreground($ssh, 'if [ -f /usr/home/admin.sh ]; then cd /usr/home && sh admin.sh 4; elif [ -f ' . $q($root . '/main/admin_panel.py') . ' ]; then cd ' . $q($root . '/main') . ' && python3 admin_panel.py 777; elif [ -f ' . $q($questDir . '/make.sh') . ' ]; then cd ' . $q($questDir) . ' && sh make.sh; elif [ -f ' . $q($questDir . '/pre_qc.py') . ' ]; then cd ' . $q($questDir) . ' && python3 pre_qc.py -ac; else cd ' . $q($questDir) . ' && if [ -r quest_list ]; then rm -rf object && mkdir object && while read l; do [ -n "$l" ] && ./qc "$l"; done < quest_list; fi; fi', 300)],
             'backup' => ['job' => self::background(
                 $ssh,
-                'if [ -f /usr/home/admin.sh ]; then cd /usr/home && sh admin.sh 5; else mkdir -p ' . $q($backupDir) . ' && tar -czf ' . $q($backupDir) . '/oyun_$(date +%Y-%m-%d_%H%M).tar.gz ' . $q(Profile::get('srv', $p)) . ' ' . $q(Profile::get('share', $p)) . ' && ls -lh ' . $q($backupDir) . ' | tail -n 5; fi',
+                'if [ -f /usr/home/admin.sh ]; then cd /usr/home && sh admin.sh 5; elif [ -f ' . $q($root . '/main/admin_panel.py') . ' ]; then cd ' . $q($root . '/main') . ' && python3 admin_panel.py 5; else mkdir -p ' . $q($backupDir) . ' && tar -czf ' . $q($backupDir) . '/oyun_$(date +%Y-%m-%d_%H%M).tar.gz ' . $q(Profile::get('srv', $p)) . ' ' . $q(Profile::get('share', $p)) . ' && ls -lh ' . $q($backupDir) . ' | tail -n 5; fi',
                 'backup'
             )],
             'cores' => ['output' => self::foreground($ssh, 'find ' . $q($root) . ' -name "*.core" -type f -mtime -7 -exec ls -lh {} \; 2>/dev/null | head -n 50; echo "---"; echo "Son 7 günde oluşan core dosyaları listelendi."', 120)],
+            'cleanall' => ['output' => self::foreground($ssh, 'if [ -f ' . $q($root . '/main/admin_panel.py') . ' ]; then cd ' . $q($root . '/main') . ' && python3 admin_panel.py 33; elif [ -f ' . $q($root . '/clear.py') . ' ]; then cd ' . $q($root) . ' && python3 clear.py; else ' . Profile::get('clear', $p) . '; fi', 180)],
+            'db_backup' => ['job' => self::background($ssh, 'if [ -f ' . $q($root . '/main/admin_panel.py') . ' ]; then cd ' . $q($root . '/main') . ' && python3 admin_panel.py 4; elif [ -d ' . $q($root . '/baks/db') . ' ]; then make -C ' . $q($root . '/baks/db') . ' dump; else mkdir -p ' . $q($backupDir) . ' && mysqldump --all-databases | gzip > ' . $q($backupDir . '/mysql_$(date +%Y-%m-%d_%H%M).sql.gz') . '; fi', 'db_backup')],
+            'gen' => ['output' => self::foreground($ssh, 'if [ -f ' . $q($root . '/main/admin_panel.py') . ' ]; then cd ' . $q($root . '/main') . ' && python3 admin_panel.py 666; elif [ -f ' . $q($root . '/gen.py') . ' ]; then cd ' . $q($root) . ' && python3 gen.py; else echo "gen.py bulunamadı."; fi', 120)],
+            'search_ports' => ['output' => self::foreground($ssh, 'if [ -f ' . $q($root . '/main/admin_panel.py') . ' ]; then cd ' . $q($root . '/main') . ' && python3 admin_panel.py 999; else grep -r "PORT" ' . $q($root) . '/srv1/ 2>/dev/null | head -n 40; fi', 120)],
+            'symlink' => ['output' => self::foreground($ssh, 'if [ -f ' . $q($root . '/main/admin_panel.py') . ' ]; then cd ' . $q($root . '/main') . ' && python3 admin_panel.py 888; else echo "symlink betiği bulunamadı."; fi', 120)],
+            'fullrestart' => ['job' => self::background($ssh, 'if [ -f ' . $q($root . '/main/admin_panel.py') . ' ]; then cd ' . $q($root . '/main') . ' && python3 admin_panel.py 111b; else ' . Profile::get('clear', $p) . ' && ' . Profile::get('stop', $p) . ' && sleep 3 && ' . Profile::get('start', $p) . '; fi', 'fullrestart')],
+            'pkg_install' => ['job' => self::background($ssh, 'pkg install -y boost-all cryptopp ccache llvm-devel gmake devil lzo2 python27 openssl makedepend subversion binutils', 'pkg_install')],
             default => throw ApiError::validation('id', 'Geçersiz işlem.'),
         };
         Audit::log('quick.' . $id, $actor);

@@ -826,26 +826,26 @@ $e = [Page::class, 'e'];
         </div>
 
         <!-- Protection Summary Metrics -->
-        <div class="grid grid--4 mb-4">
-          <div class="card stat-card">
-            <span class="stat-card__label">Toplam Bulgu</span>
-            <strong class="stat-card__val" id="prot-stat-total">0</strong>
-            <span class="muted text-xs">Tespit edilen güvenlik kayıtları</span>
+        <div class="stats mb-3">
+          <div class="stat">
+            <div class="stat__head"><div class="stat__icon"><i data-i="shield"></i></div><span>Toplam Bulgu</span></div>
+            <div class="stat__value" id="prot-stat-total">0</div>
+            <div class="stat__sub">Tespit edilen güvenlik kayıtları</div>
           </div>
-          <div class="card stat-card">
-            <span class="stat-card__label">Açık Bulgular</span>
-            <strong class="stat-card__val text-warn" id="prot-stat-open">0</strong>
-            <span class="muted text-xs">İnceleme bekleyen kontroller</span>
+          <div class="stat stat--warning">
+            <div class="stat__head"><div class="stat__icon"><i data-i="alert-triangle"></i></div><span>Açık Bulgular</span></div>
+            <div class="stat__value text-warn" id="prot-stat-open">0</div>
+            <div class="stat__sub">İnceleme bekleyen kontroller</div>
           </div>
-          <div class="card stat-card">
-            <span class="stat-card__label">Kabul Edilen Riskler</span>
-            <strong class="stat-card__val text-info" id="prot-stat-accepted">0</strong>
-            <span class="muted text-xs">Gerekçeli onaylanmış durumlar</span>
+          <div class="stat">
+            <div class="stat__head"><div class="stat__icon tone-info"><i data-i="check-circle"></i></div><span>Kabul Edilen Riskler</span></div>
+            <div class="stat__value text-info" id="prot-stat-accepted">0</div>
+            <div class="stat__sub">Gerekçeli onaylanmış durumlar</div>
           </div>
-          <div class="card stat-card">
-            <span class="stat-card__label">Korunan Yollar</span>
-            <strong class="stat-card__val" id="prot-stat-paths">0</strong>
-            <span class="muted text-xs">İzlenen ve sınırlanan yollar</span>
+          <div class="stat">
+            <div class="stat__head"><div class="stat__icon"><i data-i="folder"></i></div><span>Korunan Yollar</span></div>
+            <div class="stat__value" id="prot-stat-paths">0</div>
+            <div class="stat__sub">İzlenen ve sınırlanan yollar</div>
           </div>
         </div>
 
@@ -875,11 +875,11 @@ $e = [Page::class, 'e'];
 
         <!-- 1. Bulgular Tab -->
         <div id="prot-panel-findings">
-          <div class="card mb-4">
-            <div class="filters-row" style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;">
-              <div>
-                <label class="label">Kategori</label>
-                <select class="input select" id="prot-filter-cat">
+          <div class="card p-3 mb-3">
+            <div class="filters-row d-flex gap-3 flex-wrap align-items-end">
+              <div class="flex-1" style="min-width:180px;">
+                <label class="label sm">Kategori</label>
+                <select class="input select input--sm" id="prot-filter-cat">
                   <option value="">Tüm Kategoriler</option>
                   <option value="permissions">İzinler (Permissions)</option>
                   <option value="integrity">Bütünlük (Integrity)</option>
@@ -888,9 +888,9 @@ $e = [Page::class, 'e'];
                   <option value="network">Ağ &amp; Portlar (Network)</option>
                 </select>
               </div>
-              <div>
-                <label class="label">Önem Seviyesi</label>
-                <select class="input select" id="prot-filter-sev">
+              <div class="flex-1" style="min-width:160px;">
+                <label class="label sm">Önem Seviyesi</label>
+                <select class="input select input--sm" id="prot-filter-sev">
                   <option value="">Tüm Seviyeler</option>
                   <option value="critical">Kritik</option>
                   <option value="high">Yüksek</option>
@@ -899,17 +899,17 @@ $e = [Page::class, 'e'];
                   <option value="info">Bilgi</option>
                 </select>
               </div>
-              <div>
-                <label class="label">Durum</label>
-                <select class="input select" id="prot-filter-status">
+              <div class="flex-1" style="min-width:160px;">
+                <label class="label sm">Durum</label>
+                <select class="input select input--sm" id="prot-filter-status">
                   <option value="">Tüm Durumlar</option>
                   <option value="open" selected>Açık (İncelenmemiş)</option>
                   <option value="accepted">Kabul Edilen Risk</option>
                   <option value="resolved">Çözülmüş</option>
                 </select>
               </div>
-              <div style="margin-top:24px;">
-                <label class="check">
+              <div style="padding-bottom:6px;">
+                <label class="check sm">
                   <input type="checkbox" id="prot-filter-gamedefault">
                   <span>Sadece Oyun Varsayılanları</span>
                 </label>
@@ -1187,11 +1187,11 @@ $e = [Page::class, 'e'];
         </div>
 
         <!-- Filters Toolbar -->
-        <div class="card card--flush p-3 mb-4">
-          <div class="grid grid--4 gap-2 align-items-center">
-            <div>
+        <div class="card p-3 mb-3">
+          <div class="filters-row d-flex gap-3 flex-wrap align-items-end">
+            <div class="flex-1" style="min-width:180px;">
               <label class="label sm">Kaynak</label>
-              <select class="input input--sm" id="timeline-filter-source">
+              <select class="input select input--sm" id="timeline-filter-source">
                 <option value="all">Tüm Kaynaklar</option>
                 <option value="events">Sistem Olayları</option>
                 <option value="audit">Denetim İzi (Audit)</option>
@@ -1200,20 +1200,20 @@ $e = [Page::class, 'e'];
                 <option value="note">Operatör Notları</option>
               </select>
             </div>
-            <div>
+            <div class="flex-1" style="min-width:180px;">
               <label class="label sm">Önem Derecesi</label>
-              <select class="input input--sm" id="timeline-filter-severity">
+              <select class="input select input--sm" id="timeline-filter-severity">
                 <option value="all">Tümü (Bilgi, Uyarı, Kritik)</option>
                 <option value="info">Bilgi (Info)</option>
                 <option value="warning">Uyarı (Warning)</option>
                 <option value="critical">Kritik (Critical)</option>
               </select>
             </div>
-            <div>
+            <div class="flex-1" style="min-width:200px;">
               <label class="label sm">Arama</label>
               <input type="text" class="input input--sm" id="timeline-filter-search" placeholder="Başlık, mesaj, kullanıcı…">
             </div>
-            <div class="d-flex gap-1 align-items-end" style="height:100%; padding-top:1.2rem;">
+            <div class="d-flex gap-1" style="padding-bottom:1px;">
               <button class="btn btn--secondary btn--sm" id="timeline-apply-filter">Filtrele</button>
               <button class="btn btn--secondary-soft btn--sm" id="timeline-reset-filter">Temizle</button>
             </div>

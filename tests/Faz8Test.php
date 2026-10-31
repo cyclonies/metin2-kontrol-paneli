@@ -294,4 +294,12 @@ EOT;
             $this->assertTrue(!str_contains($code, $danger), "ServerCard.php içinde tehlikeli/yazıcı komut bulunmamalı: {$danger}");
         }
     }
+
+    public function testTurkmmoQuickActionsRegistrationAndValidation(): void
+    {
+        $expected = ['quest', 'backup', 'cores', 'cleanall', 'db_backup', 'gen', 'search_ports', 'symlink', 'fullrestart', 'pkg_install'];
+        foreach ($expected as $act) {
+            $this->assertTrue(in_array($act, \M2\Control::QUICK_ACTIONS, true), "Hızlı işlem {$act} Control::QUICK_ACTIONS içinde kayıtlı olmalı");
+        }
+    }
 }

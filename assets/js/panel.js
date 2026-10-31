@@ -1295,10 +1295,17 @@ Status.acting = true;
   /* ---------- quick actions ---------- */
   const Quick = {
     items: [
-      { id: 'quest', icon: 'code', tone: 'primary', title: 'Quest derle', cmd: () => 'cd /usr/home && sh admin.sh 4', out: true },
-      { id: 'clear', icon: 'eraser', tone: 'warning', title: 'Temizle', cmd: t => t.clear, out: true },
-      { id: 'backup', icon: 'archive', tone: 'success', title: 'Oyun yedeği', cmd: () => 'cd /usr/home && sh admin.sh 5', job: true },
-      { id: 'cores', icon: 'alert', tone: 'danger', title: 'Çökme kontrolü', cmd: t => `find ${t.root} -name "*.core"`, out: true },
+      { id: 'quest', icon: 'code', tone: 'primary', title: 'Quest derle', cmd: () => 'python3 admin_panel.py 777 (pre_qc.py)', out: true },
+      { id: 'clear', icon: 'eraser', tone: 'warning', title: 'Logları temizle', cmd: t => t.clear || 'python3 clear.py', out: true },
+      { id: 'cleanall', icon: 'trash-2', tone: 'warning', title: 'Tüm log & yedekleri temizle', cmd: () => 'python3 admin_panel.py 33', out: true },
+      { id: 'backup', icon: 'archive', tone: 'success', title: 'Oyun yedeği (FS)', cmd: () => 'python3 admin_panel.py 5 (FS dump)', job: true },
+      { id: 'db_backup', icon: 'database', tone: 'info', title: 'MySQL yedeği (DB)', cmd: () => 'python3 admin_panel.py 4 (DB dump)', job: true },
+      { id: 'gen', icon: 'sliders', tone: 'secondary', title: 'Yapılandırmaları üret (Gen)', cmd: () => 'python3 admin_panel.py 666 (gen.py)', out: true },
+      { id: 'cores', icon: 'alert', tone: 'danger', title: 'Çökme kontrolü (Cores)', cmd: t => `find ${t.root} -name "*.core"`, out: true },
+      { id: 'search_ports', icon: 'search', tone: 'secondary', title: 'Port & Hostname ara', cmd: () => 'python3 admin_panel.py 999 (search)', out: true },
+      { id: 'symlink', icon: 'link', tone: 'secondary', title: 'Binary bağları (Symlink)', cmd: () => 'python3 admin_panel.py 888 (symlink)', out: true },
+      { id: 'fullrestart', icon: 'refresh', tone: 'danger', title: 'Tam yeniden başlat', cmd: () => 'python3 admin_panel.py 111b (fullrestart)', job: true },
+      { id: 'pkg_install', icon: 'package', tone: 'primary', title: 'Gerekli paketleri kur', cmd: () => 'pkg install -y boost-all cryptopp ccache...', job: true },
     ],
     render() {
       if (!SERVER) return;
@@ -5457,7 +5464,7 @@ async loadCrashes() {
       if (search.trim()) queryParams.set('search', search.trim());
 
       try {
-        const r = await Api.get('timeline?' + queryParams.toString());
+        const r = await Api.get('timeline', Object.fromEntries(queryParams.entries()));
         const items = r.items || [];
         const total = r.total || 0;
         const pages = r.pages || 1;
@@ -5594,7 +5601,7 @@ async loadCrashes() {
         if (severity !== 'all') params.set('severity', severity);
         if (search.trim()) params.set('search', search.trim());
 
-        const r = await Api.get('timeline/export?' + params.toString());
+        const r = await Api.get('timeline/export', Object.fromEntries(params.entries()));
         if (r && r.csv) {
           const blob = new Blob([r.csv], { type: 'text/csv;charset=utf-8;' });
           const url = URL.createObjectURL(blob);
@@ -5638,7 +5645,7 @@ async loadCrashes() {
     async load() {
       const mask = $('#serverinfo-mask-toggle')?.checked ? '1' : '0';
       try {
-        const res = await api('GET', 'serverinfo/card?mask_ips=' + mask);
+        const res = await Api.get('serverinfo/card', { mask_ips: mask });
         if (!res.ok) {
           toast(res.message || 'Sunucu kartı alınamadı.', { type: 'error' });
           return;
@@ -5653,7 +5660,7 @@ async loadCrashes() {
     async takeSnapshot() {
       try {
         toast('Anlık görüntü alınıyor…');
-        const res = await api('POST', 'serverinfo/card/snapshot');
+        const res = await Api.post('serverinfo/card/snapshot', {});
         if (res.ok) {
           toast('Sunucu kimlik kartı başarıyla kaydedildi!', { type: 'success' });
           await this.load();
@@ -5671,7 +5678,7 @@ async loadCrashes() {
       body.innerHTML = '<div class="ta-c muted p-4">Farklar hesaplanıyor…</div>';
 
       try {
-        const res = await api('GET', 'serverinfo/card/diff');
+        const res = await Api.get('serverinfo/card/diff', {});
         if (!res.ok || !res.has_diff) {
           body.innerHTML = '<div class="p-3 muted">' + esc(res.message || 'Karşılaştırılacak fark bulunamadı.') + '</div>';
           return;
@@ -5730,7 +5737,7 @@ async loadCrashes() {
 
     async exportFile(format) {
       try {
-        const res = await api('GET', 'serverinfo/card/export?format=' + format);
+        const res = await Api.get('serverinfo/card/export', { format: format });
         if (!res.ok) {
           toast(res.message || 'Dışa aktarılamadı.', { type: 'error' });
           return;
