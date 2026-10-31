@@ -72,6 +72,7 @@ $e = [Page::class, 'e'];
       <a class="nav__link" href="#performance" data-view-link="performance" data-perm="dashboard" data-tip="Performans & RAM"><i data-i="activity"></i><span>Performans & RAM</span></a>
       <a class="nav__link" href="#diff" data-view-link="diff" data-perm="files.read" data-tip="Dosya Karşılaştırıcı"><i data-i="columns"></i><span>Dosya Diff</span></a>
       <a class="nav__link" href="#protection" data-view-link="protection" data-perm="protection.view" data-tip="Koruma &amp; İzleme"><i data-i="shield"></i><span>Koruma</span><em class="nav__count nav__count--warn" id="protection-nav-count" hidden>!</em></a>
+      <a class="nav__link" href="#timeline" data-view-link="timeline" data-perm="timeline.view" data-tip="Zaman Çizelgesi"><i data-i="clock"></i><span>Zaman Çizelgesi</span></a>
       <div class="nav__label" data-perm="settings.manage">Güvenlik</div>
       <div class="nav__accordion" id="sec-nav-accordion" data-perm="settings.manage">
         <a class="nav__link nav__link--parent" href="#security" data-view-link="security" data-tip="Güvenlik Merkezi" id="sec-nav-toggle">
@@ -1102,6 +1103,69 @@ $e = [Page::class, 'e'];
             </div>
           </form>
         </dialog>
+      </section>
+
+      <!-- ============ TIMELINE ============ -->
+      <section class="view" data-view="timeline" aria-labelledby="h-timeline">
+        <div class="page-head">
+          <div>
+            <h1 id="h-timeline">Olay Zaman Çizelgesi</h1>
+            <p>Sistem alarmları, kullanıcı işlemleri, arka plan görevleri ve dağıtım geçmişinin birleşik kronolojisi.</p>
+          </div>
+          <div class="page-head__actions">
+            <button class="btn btn--secondary" id="timeline-export-btn"><i data-i="download"></i><span>CSV Dışa Aktar</span></button>
+            <button class="btn btn--primary" id="timeline-add-note-btn"><i data-i="plus"></i><span>Not Ekle</span></button>
+            <button class="btn btn--secondary btn--sm" id="timeline-refresh-btn"><i data-i="refresh-cw"></i><span>Yenile</span></button>
+          </div>
+        </div>
+
+        <!-- Filters Toolbar -->
+        <div class="card card--flush p-3 mb-4">
+          <div class="grid grid--4 gap-2 align-items-center">
+            <div>
+              <label class="label sm">Kaynak</label>
+              <select class="input input--sm" id="timeline-filter-source">
+                <option value="all">Tüm Kaynaklar</option>
+                <option value="events">Sistem Olayları</option>
+                <option value="audit">Denetim İzi (Audit)</option>
+                <option value="task">Arka Plan Görevleri</option>
+                <option value="update">Güncellemeler</option>
+                <option value="note">Operatör Notları</option>
+              </select>
+            </div>
+            <div>
+              <label class="label sm">Önem Derecesi</label>
+              <select class="input input--sm" id="timeline-filter-severity">
+                <option value="all">Tümü (Bilgi, Uyarı, Kritik)</option>
+                <option value="info">Bilgi (Info)</option>
+                <option value="warning">Uyarı (Warning)</option>
+                <option value="critical">Kritik (Critical)</option>
+              </select>
+            </div>
+            <div>
+              <label class="label sm">Arama</label>
+              <input type="text" class="input input--sm" id="timeline-filter-search" placeholder="Başlık, mesaj, kullanıcı…">
+            </div>
+            <div class="d-flex gap-1 align-items-end" style="height:100%; padding-top:1.2rem;">
+              <button class="btn btn--secondary btn--sm" id="timeline-apply-filter">Filtrele</button>
+              <button class="btn btn--secondary-soft btn--sm" id="timeline-reset-filter">Temizle</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Timeline Content -->
+        <div id="timeline-container">
+          <div class="ta-c muted p-4">Zaman çizelgesi yükleniyor…</div>
+        </div>
+
+        <!-- Pagination -->
+        <div class="d-flex justify-content-between align-items-center mt-3" id="timeline-pagination" hidden>
+          <div class="sm muted" id="timeline-page-info">Sayfa 1 / 1 (Toplam 0 kayıt)</div>
+          <div class="d-flex gap-1">
+            <button class="btn btn--secondary btn--sm" id="timeline-prev-page">Önceki</button>
+            <button class="btn btn--secondary btn--sm" id="timeline-next-page">Sonraki</button>
+          </div>
+        </div>
       </section>
 
       <!-- ============ USERS ============ -->

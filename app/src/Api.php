@@ -858,6 +858,44 @@ final class Api
                 $ssh = Ssh::connect(null, null, $u);
                 return Operations::scanAndGroupCrashes($ssh);
             }],
+            'GET timeline' => ['perm' => 'timeline.view', 'fn' => function () use ($q) {
+                $query = $q();
+                $filters = [
+                    'since' => $query->int('since', 0, PHP_INT_MAX, 'Başlangıç', 0),
+                    'until' => $query->int('until', 0, PHP_INT_MAX, 'Bitiş', 0),
+                    'source' => $query->optStr('source', 1, 32),
+                    'severity' => $query->optStr('severity', 1, 32),
+                    'search' => $query->optStr('search', 1, 200),
+                    'page' => $query->int('page', 1, 10000, 'Sayfa', 1),
+                    'limit' => $query->int('limit', 1, 200, 'Limit', 50),
+                ];
+                return Timeline::list(array_filter($filters, fn($v) => $v !== null && $v !== '' && $v !== 0) + [
+                    'since' => $filters['since'] ?: null,
+                    'until' => $filters['until'] ?: null,
+                    'page' => $filters['page'],
+                    'limit' => $filters['limit'],
+                ]);
+            }],
+            'POST timeline/note' => ['perm' => 'timeline.note', 'fn' => function (array $u) use ($in) {
+                $i = $in();
+                $text = $i->str('text', 1, 2000, 'Not');
+                $sourceRef = $i->optStr('source_ref', 1, 128);
+                return Timeline::addNote($u, $text, $sourceRef);
+            }],
+            'GET timeline/export' => ['perm' => 'timeline.view', 'fn' => function () use ($q) {
+                $query = $q();
+                $filters = [
+                    'since' => $query->int('since', 0, PHP_INT_MAX, 'Başlangıç', 0),
+                    'until' => $query->int('until', 0, PHP_INT_MAX, 'Bitiş', 0),
+                    'source' => $query->optStr('source', 1, 32),
+                    'severity' => $query->optStr('severity', 1, 32),
+                    'search' => $query->optStr('search', 1, 200),
+                ];
+                return [
+                    'filename' => 'timeline_' . date('Ymd_His') . '.csv',
+                    'csv' => Timeline::exportCsv(array_filter($filters, fn($v) => $v !== null && $v !== '' && $v !== 0)),
+                ];
+            }],
             'POST ops/quest/compile' => ['perm' => 'files.write', 'fn' => fn(array $u) => Operations::questCompile(Ssh::connect(null, null, $u), $in()->str('file', 1, 250, 'Quest dosyası'), $u)],
             'GET ops/quest/list' => ['perm' => 'files.read', 'fn' => fn() => Operations::questList(Ssh::connect())],
             'GET ops/quest/read' => ['perm' => 'files.read', 'fn' => fn(array $u) => Operations::questRead(Ssh::connect(), $q()->str('file', 1, 250, 'Dosya'), $u)],

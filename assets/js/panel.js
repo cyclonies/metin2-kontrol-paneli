@@ -239,6 +239,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     performance: { title: 'Performans & Bellek', perm: 'dashboard' },
     diff: { title: 'Dosya Karşılaştırıcı', perm: 'files.read' },
     protection: { title: 'Koruma ve Güvenlik İzleme', perm: 'protection.view' },
+    timeline: { title: 'Olay Zaman Çizelgesi', perm: 'timeline.view' },
     security: { title: 'Güvenlik Merkezi', perm: 'settings.manage' },
     'sec-pf': { title: 'Güvenlik duvarı (PF)', perm: 'settings.manage', section: 'security', tab: 'pf' },
     'sec-fail2ban': { title: 'Fail2ban', perm: 'settings.manage', section: 'security', tab: 'fail2ban' },
@@ -329,6 +330,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (name === 'performance') Perf.enter();
     if (name === 'diff') Diff.enter();
     if (name === 'protection') Prot.enter();
+    if (name === 'timeline') TimelineView.enter();
     if (section === 'security') { Sec.enter(VIEWS[name].tab || 'overview'); Build.refresh(); }
     if (name === 'users') Users.load();
     if (name === 'account') Account.render();
@@ -5343,6 +5345,217 @@ async loadCrashes() {
   /* =====================================================================
      K1: Koruma ve Güvenlik İzleme (Protection)
      ===================================================================== */
+  const TimelineView = {
+    _bound: false,
+    page: 1,
+    limit: 50,
+
+    async enter() {
+      this.bindEvents();
+      await this.load();
+    },
+
+    bindEvents() {
+      if (this._bound) return;
+      this._bound = true;
+
+      $('#timeline-refresh-btn')?.addEventListener('click', () => this.load());
+      $('#timeline-apply-filter')?.addEventListener('click', () => {
+        this.page = 1;
+        this.load();
+      });
+      $('#timeline-reset-filter')?.addEventListener('click', () => {
+        const s = $('#timeline-filter-source'); if (s) s.value = 'all';
+        const v = $('#timeline-filter-severity'); if (v) v.value = 'all';
+        const q = $('#timeline-filter-search'); if (q) q.value = '';
+        this.page = 1;
+        this.load();
+      });
+      $('#timeline-prev-page')?.addEventListener('click', () => {
+        if (this.page > 1) { this.page--; this.load(); }
+      });
+      $('#timeline-next-page')?.addEventListener('click', () => {
+        this.page++;
+        this.load();
+      });
+      $('#timeline-add-note-btn')?.addEventListener('click', () => this.showAddNoteModal());
+      $('#timeline-export-btn')?.addEventListener('click', () => this.exportCsv());
+    },
+
+    async load() {
+      const container = $('#timeline-container');
+      if (!container) return;
+      container.innerHTML = '<div class="ta-c muted p-4">Zaman çizelgesi yükleniyor…</div>';
+
+      const source = $('#timeline-filter-source')?.value || 'all';
+      const severity = $('#timeline-filter-severity')?.value || 'all';
+      const search = $('#timeline-filter-search')?.value || '';
+
+      const queryParams = new URLSearchParams({
+        page: String(this.page),
+        limit: String(this.limit),
+      });
+      if (source !== 'all') queryParams.set('source', source);
+      if (severity !== 'all') queryParams.set('severity', severity);
+      if (search.trim()) queryParams.set('search', search.trim());
+
+      try {
+        const r = await Api.get('timeline?' + queryParams.toString());
+        const items = r.items || [];
+        const total = r.total || 0;
+        const pages = r.pages || 1;
+
+        const pag = $('#timeline-pagination');
+        const info = $('#timeline-page-info');
+        const prevBtn = $('#timeline-prev-page');
+        const nextBtn = $('#timeline-next-page');
+
+        if (pag) pag.hidden = total === 0;
+        if (info) info.textContent = `Sayfa ${this.page} / ${pages} (Toplam ${total} kayıt)`;
+        if (prevBtn) prevBtn.disabled = this.page <= 1;
+        if (nextBtn) nextBtn.disabled = this.page >= pages;
+
+        if (!items.length) {
+          container.innerHTML = '<div class="card p-4 ta-c muted">Seçili filtrelere uygun olay kaydı bulunamadı.</div>';
+          return;
+        }
+
+        // Group items by day (YYYY-MM-DD)
+        const groups = {};
+        for (const it of items) {
+          const dayKey = it.time_fmt ? it.time_fmt.split(' ')[0] : 'Diğer';
+          if (!groups[dayKey]) groups[dayKey] = [];
+          groups[dayKey].push(it);
+        }
+
+        let html = '';
+        for (const [day, dayItems] of Object.entries(groups)) {
+          html += `
+            <div class="timeline-day-group mb-4">
+              <div class="timeline-day-header mb-2" style="font-weight:700; color:var(--text-muted); font-size:0.875rem; text-transform:uppercase; letter-spacing:0.05em; border-bottom:1px solid var(--border-color); padding-bottom:4px;">
+                📅 ${esc(day)} <span style="font-weight:400; font-size:0.75rem;">(${dayItems.length} olay)</span>
+              </div>
+              <div class="timeline-items" style="display:flex; flex-direction:column; gap:8px;">
+          `;
+
+          for (const it of dayItems) {
+            const timeStr = it.time_fmt ? it.time_fmt.split(' ')[1] : '';
+            const sevBadge = it.severity === 'critical'
+              ? '<span class="badge badge--danger">Kritik</span>'
+              : (it.severity === 'warning' ? '<span class="badge badge--warn">Uyarı</span>' : '<span class="badge badge--info">Bilgi</span>');
+            
+            const actorName = (it.actor && it.actor.username) ? esc(it.actor.username) : 'Sistem';
+            const screen = it.target_screen;
+            const clickAttr = screen ? `data-jump-screen="${esc(screen)}" style="cursor:pointer;"` : '';
+
+            html += `
+              <div class="card card--flush p-3 timeline-card" ${clickAttr}>
+                <div class="d-flex justify-content-between align-items-start gap-2">
+                  <div class="d-flex align-items-center gap-2">
+                    <span class="mono sm muted font-weight-bold">${esc(timeStr)}</span>
+                    ${sevBadge}
+                    <span class="badge badge--secondary">${esc(it.source_title || it.source)}</span>
+                    <strong>${esc(it.title)}</strong>
+                  </div>
+                  <div class="sm muted nowrap">
+                    👤 ${actorName}
+                    ${screen ? `<button class="btn btn--secondary-soft btn--sm ml-2" data-jump-screen="${esc(screen)}" title="İlgili ekrana git">Git →</button>` : ''}
+                  </div>
+                </div>
+                <div class="mt-1 text-sm" style="color:var(--text); word-break:break-word;">
+                  ${esc(it.message)}
+                </div>
+                ${it.source_ref ? `<div class="mt-1 sm text-muted mono">Ref: ${esc(it.source_ref)}</div>` : ''}
+              </div>
+            `;
+          }
+
+          html += `
+              </div>
+            </div>
+          `;
+        }
+
+        container.innerHTML = html;
+
+        $('[data-jump-screen]', container).forEach(el => {
+          el.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const s = el.dataset.jumpScreen;
+            if (s) location.hash = '#' + s;
+          });
+        });
+      } catch (err) {
+        container.innerHTML = `<div class="card p-4 text-danger ta-c">Zaman çizelgesi yüklenemedi: ${esc(err.message)}</div>`;
+      }
+    },
+
+    showAddNoteModal() {
+      const modal = dialog({
+        title: 'Operatör Notu Ekle',
+        body: `
+          <div class="p-2">
+            <p class="sm muted mb-2">Yapılan bir değişiklik, bakım veya olay hakkında zaman çizelgesine açıklama notu ekleyin.</p>
+            <label class="label sm">Not Açıklaması *</label>
+            <textarea id="modal-note-text" class="input" rows="4" placeholder="Örn: CH1 bakım çalışması tamamlandı ve oyunculara açıldı." maxlength="2000"></textarea>
+            <label class="label sm mt-2">İlişkili Referans (İsteğe Bağlı)</label>
+            <input type="text" id="modal-note-ref" class="input input--sm" placeholder="Örn: ch1-restart, backup-12, PR-45" maxlength="128">
+          </div>
+        `,
+        ok: 'Notu Kaydet',
+        cancel: 'Vazgeç',
+      });
+
+      modal.addEventListener('ok', async (e) => {
+        const text = $('#modal-note-text')?.value.trim();
+        const ref = $('#modal-note-ref')?.value.trim();
+        if (!text) {
+          toast('Not metni boş olamaz.', { type: 'warn' });
+          e.preventDefault();
+          return;
+        }
+
+        try {
+          await Api.post('timeline/note', { text: text, source_ref: ref || null });
+          toast('Not zaman çizelgesine eklendi.', { type: 'success' });
+          await this.load();
+        } catch (err) {
+          fail(err);
+        }
+      });
+    },
+
+    async exportCsv() {
+      try {
+        toast('CSV hazırlanıyor…', { type: 'info' });
+        const source = $('#timeline-filter-source')?.value || 'all';
+        const severity = $('#timeline-filter-severity')?.value || 'all';
+        const search = $('#timeline-filter-search')?.value || '';
+
+        const params = new URLSearchParams();
+        if (source !== 'all') params.set('source', source);
+        if (severity !== 'all') params.set('severity', severity);
+        if (search.trim()) params.set('search', search.trim());
+
+        const r = await Api.get('timeline/export?' + params.toString());
+        if (r && r.csv) {
+          const blob = new Blob([r.csv], { type: 'text/csv;charset=utf-8;' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = r.filename || 'timeline.csv';
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          URL.revokeObjectURL(url);
+          toast('CSV başarıyla indirildi.', { type: 'success' });
+        }
+      } catch (err) {
+        fail(err);
+      }
+    }
+  };
+
   const Prot = {
     _bound: false,
     tab: 'findings',

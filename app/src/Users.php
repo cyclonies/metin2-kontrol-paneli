@@ -20,7 +20,7 @@ final class Users
     ];
 
     private const PERMS_VIEWER = ['dashboard', 'files.read', 'logs.read'];
-    private const PERMS_OPERATOR = ['server.control', 'files.write', 'terminal', 'logs.clear', 'commands', 'build', 'protection.view'];
+    private const PERMS_OPERATOR = ['server.control', 'files.write', 'terminal', 'logs.clear', 'commands', 'build', 'protection.view', 'timeline.view', 'timeline.note'];
     private const PERMS_ADMIN = ['users.manage', 'settings.manage', 'audit.view', 'updates.view', 'protection.manage'];
     private const PERMS_SISTEM = ['updates.manage'];
 

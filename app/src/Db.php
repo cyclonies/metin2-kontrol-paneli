@@ -504,6 +504,17 @@ final class Db
                  VALUES ('crash_group_scan', 'crash_group_scan', 0, 1800, 0, UNIX_TIMESTAMP(), UNIX_TIMESTAMP())
                  ON DUPLICATE KEY UPDATE updated_at = UNIX_TIMESTAMP()",
             ],
+            13 => [
+                "CREATE TABLE IF NOT EXISTS timeline_notes (
+                    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                    user_id BIGINT UNSIGNED NULL,
+                    author VARCHAR(64) NOT NULL,
+                    text TEXT NOT NULL,
+                    source_ref VARCHAR(128) NULL,
+                    created_at BIGINT NOT NULL,
+                    KEY idx_timeline_notes_created (created_at)
+                ) $o",
+            ],
         ];
     }
 
