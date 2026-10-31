@@ -551,6 +551,13 @@ SH;
         Audit::log('build.stop', $actor);
     }
 
+    public static function clear(Ssh $ssh, array $actor): void
+    {
+        $w = self::workDir($ssh);
+        $ssh->run('rm -rf ' . Ssh::q($w) . ' 2>/dev/null; true', 15);
+        Audit::log('build.clear', $actor);
+    }
+
     /**
      * A ports download hanging on a dead mirror: end that one fetch so the port moves on to its next
      * mirror. Only fetch processes of the job's own process group are touched.

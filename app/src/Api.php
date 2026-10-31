@@ -572,6 +572,10 @@ final class Api
                 Build::stop(Ssh::connect(null, null, $u), $u);
                 return [];
             }],
+            'POST build/clear' => ['perm' => 'build', 'fn' => function (array $u) {
+                Build::clear(Ssh::connect(null, null, $u), $u);
+                return [];
+            }],
             'POST build/skip-fetch' => ['perm' => 'build', 'fn' => fn(array $u) => ['skipped' => Build::skipFetch(Ssh::connect(null, null, $u), $u)]],
             'GET build/status' => ['perm' => 'build', 'fn' => fn() => ['status' => Build::status(Ssh::connect(), $q()->int('offset', 0, PHP_INT_MAX, 'offset', 0))]],
             'GET build/targets' => ['perm' => 'build', 'fn' => function () use ($q) {

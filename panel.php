@@ -419,6 +419,7 @@ $e = [Page::class, 'e'];
                   <span class="badge badge--warning" data-job-offline hidden title="İş sunucuda çalışmaya devam ediyor; panel yeniden bağlanmayı deniyor.">Bağlantı koptu · iş sürüyor</span>
                   <span class="badge badge--warning" id="b-warn" hidden></span>
                   <button class="btn btn--danger-soft btn--sm" id="b-stop" hidden><i data-i="square"></i>Durdur</button>
+                  <button class="btn btn--secondary btn--sm" id="b-clear" hidden><i data-i="trash-2"></i>Temizle</button>
                 </div>
               </div>
               <div class="b-steps" id="b-steps"></div>

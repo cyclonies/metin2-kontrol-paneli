@@ -4017,6 +4017,15 @@ Status.acting = true;
       if (!await dialog({ title: 'Derleme durdurulsun mu?', message: 'Çalışan make süreçleri sonlandırılır. Yarım kalan nesne dosyaları bir sonraki derlemede yeniden derlenir.', confirmText: 'Durdur', tone: 'danger', iconName: 'square' })) return;
       try { await Api.post('build/stop', {}); this.pendingBuild = null; this.refresh(true); } catch (e) { fail(e); }
     },
+    async clear() {
+      try {
+        await Api.post('build/clear', {});
+        this.status = { state: 'none' };
+        this.resetLog();
+        this.render();
+        toast('Derleme günlüğü ve hata durumu temizlendi.', { type: 'success' });
+      } catch (e) { fail(e); }
+    },
 
     /* ---------- status polling ---------- */
     resetLog() { this.offset = 0; this.lines = 0; this.startedAt = null; $('#b-log').innerHTML = ''; },
@@ -4133,6 +4142,15 @@ Status.acting = true;
       if (!s || s.state === 'none') {
         $('#b-title').textContent = 'Henüz derleme yok';
         $('#b-dot').className = 'status-dot';
+        $('#b-time').textContent = '';
+        $('#b-warn').hidden = true;
+        $('#b-stop').hidden = true;
+        if ($('#b-clear')) $('#b-clear').hidden = true;
+        $('#b-steps').innerHTML = '';
+        $('#b-log').innerHTML = '<div class="b-log__empty">Derleme başlatınca çıktı burada canlı akar.</div>';
+        $('#b-diag-card').hidden = true;
+        $('#b-art-card').hidden = true;
+        $('#b-start').disabled = false;
         tag.hidden = true;
         return;
       }
@@ -4152,6 +4170,7 @@ Status.acting = true;
       };
       if (s.started_at) { showTime(); if (running) this.tick = setInterval(showTime, 1000); }
       $('#b-stop').hidden = !running;
+      if ($('#b-clear')) $('#b-clear').hidden = running || s.state === 'none';
       $('#b-warn').hidden = !s.warnings;
       $('#b-warn').textContent = `${s.warnings} uyarı`;
       $('#b-start').disabled = running;
@@ -4282,6 +4301,7 @@ Status.acting = true;
   $('#b-analyze').addEventListener('click', e => Build.analyze(e.currentTarget));
   $('#b-start').addEventListener('click', e => Build.start(e.currentTarget));
   $('#b-stop').addEventListener('click', () => Build.stop());
+  if ($('#b-clear')) $('#b-clear').addEventListener('click', () => Build.clear());
   $('#b-ai').addEventListener('click', e => Build.ai(e.currentTarget));
   $('#b-comps-all').addEventListener('click', () => $$('#b-comps-list input').forEach(i => { i.checked = true; }));
   $('#b-errors-only').addEventListener('change', e => $('#b-log').classList.toggle('only-err', e.target.checked));
