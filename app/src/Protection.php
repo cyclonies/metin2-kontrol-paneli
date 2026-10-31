@@ -320,6 +320,45 @@ final class Protection
         ];
     }
 
+    /**
+     * POST protection/exec-readonly için yol argümanlarına sıkı jail ve güvenlik kontrolü.
+     */
+    public static function validateExecReadOnlyPath(string $path, ?object $ssh = null): void
+    {
+        $normalized = self::normalizePath($path);
+        if (str_contains($path, '..') || str_contains($path, "\0")) {
+            throw ApiError::validation('path', 'Path traversal yasaklandı.');
+        }
+
+        // Server-side realpath check if SSH object provided
+        if ($ssh !== null && method_exists($ssh, 'run')) {
+            try {
+                $rpRes = $ssh->run('realpath ' . Ssh::q($path) . ' 2>/dev/null', 5);
+                $rpOut = trim((string) ($rpRes['out'] ?? ''));
+                if ($rpOut !== '' && str_starts_with($rpOut, '/')) {
+                    $normalized = self::normalizePath($rpOut);
+                }
+            } catch (\Throwable) {}
+        }
+
+        // Yasaklı sistem dizinleri
+        $systemForbidden = ['/root', '/etc/ssh', '/var/db/mysql', '/etc/shadow', '/etc/master.passwd', '/proc', '/dev', '/sys'];
+        foreach ($systemForbidden as $forbidden) {
+            if ($normalized === $forbidden || str_starts_with($normalized, $forbidden . '/')) {
+                throw ApiError::validation('path', 'Yasaklı sistem dizinine erişim engellendi (' . $forbidden . ').');
+            }
+        }
+
+        if (preg_match('#^/home/[^/]+/\.ssh(?:/|$)#', $normalized) || str_contains($normalized, '/.ssh')) {
+            throw ApiError::validation('path', 'SSH dizinlerine erişim engellendi.');
+        }
+
+        // Files::isSensitive engeli
+        if (Files::isSensitive($normalized)) {
+            throw ApiError::validation('path', 'Hassas dosyalara erişim sınırlandırılmıştır.');
+        }
+    }
+
     public static function isPathProtected(string $tenantId, int $serverId, string $candidatePath): bool
     {
         $norm = self::normalizePath($candidatePath);
@@ -354,8 +393,8 @@ final class Protection
     ): array {
         $startMs = (int) (microtime(true) * 1000);
 
-        // 1. Yetki ve Sunucu İzolasyon Doğrulaması
-        if ($actor['role'] !== 'sistem' && $actor['role'] !== 'admin' && $actor['role'] !== 'operator' && $actor['role'] !== 'viewer') {
+        // 1. Yetki ve Sunucu İzolasyon Doğrulaması (Yalnızca protection.manage: admin ve sistem)
+        if (!Users::can($actor, 'protection.manage')) {
             throw new ApiError('Komut çalıştırma yetkiniz bulunmuyor.', 403, 'forbidden');
         }
 
@@ -391,9 +430,19 @@ final class Protection
                 throw ApiError::validation($argName, "Parametre formatı geçersiz: $argName");
             }
 
-            // Path argümanları için sınır kontrolü
+            // Path argümanları için sınır ve realpath kontrolü
             if ($argName === 'path') {
-                $boundaryCheck = self::validatePathBoundary($tenantId, $serverId, $val);
+                $realResolved = null;
+                if (method_exists($ssh, 'run')) {
+                    try {
+                        $rpRes = $ssh->run('realpath ' . Ssh::q($val) . ' 2>/dev/null', 5);
+                        $rpOut = trim((string) ($rpRes['out'] ?? ''));
+                        if ($rpOut !== '' && str_starts_with($rpOut, '/')) {
+                            $realResolved = $rpOut;
+                        }
+                    } catch (\Throwable) {}
+                }
+                $boundaryCheck = self::validatePathBoundary($tenantId, $serverId, $val, $realResolved);
                 if (!$boundaryCheck['ok']) {
                     throw ApiError::validation('path', $boundaryCheck['error']);
                 }
@@ -434,6 +483,11 @@ final class Protection
         } catch (Throwable $e) {
             $status = str_contains($e->getMessage(), 'timed out') ? 'timeout' : 'failed';
             $out = 'Hata: ' . $e->getMessage();
+        }
+
+        if (in_array($commandKey, ['file_head', 'scan_ssh_keys'], true)) {
+            $out = self::maskSensitiveEvidence($out);
+            $out = Worker::maskSecrets($out);
         }
 
         $durationMs = (int) ((microtime(true) * 1000) - $startMs);
@@ -561,6 +615,18 @@ final class Protection
                 'created_at' => $now,
                 'updated_at' => $now,
             ]);
+        }
+
+        if (in_array($severity, ['critical', 'high'], true) && !$isGameDefault) {
+            try {
+                $sev = $severity === 'critical' ? Events::SEV_CRITICAL : Events::SEV_WARNING;
+                Events::record(Events::TYPE_SECURITY_ALERT, $sev, "protection:{$findingId}", $title, null, null, [
+                    'tenant_id' => $tenantId,
+                    'server_id' => $serverId,
+                    'finding_id' => $findingId,
+                    'category' => $category,
+                ]);
+            } catch (\Throwable) {}
         }
 
         return ['finding_id' => $findingId, 'status' => 'open', 'created' => true];
@@ -1684,21 +1750,33 @@ final class Protection
 
     /* ================================================================== 11. K6 Şifreli Dış Yedek ve Kurtarma Tatbikatı */
 
+    public static function generateRecoveryKeyPair(): array
+    {
+        $kp = sodium_crypto_box_keypair();
+        $pk = sodium_crypto_box_publickey($kp);
+        $sk = sodium_crypto_box_secretkey($kp);
+        $pkB64 = base64_encode($pk);
+        $skB64 = base64_encode($sk);
+
+        Settings::set('backup_recovery_public_key', $pkB64);
+
+        return [
+            'public_key' => $pkB64,
+            'private_key' => $skB64,
+        ];
+    }
+
     public static function exportEncryptedBackup(
         string $tenantId,
         int $serverId,
-        string $passphrase,
+        ?string $passphrase,
         array $actor
     ): array {
-        if (strlen($passphrase) < 8) {
-            throw ApiError::validation('passphrase', 'Dış yedek şifreleme parolası en az 8 karakter olmalıdır.');
-        }
-
         if (!Db::configured()) {
             throw new ApiError('Veritabanı bağlantısı yapılandırılmamış.', 500);
         }
 
-        // Export data sets
+        // Export data sets (strictly excluding sensitive panel secrets: app.key, config.local.php, .env)
         $data = [
             'protected_paths' => Db::all('SELECT * FROM protected_paths WHERE tenant_id = ? AND server_id = ?', [$tenantId, $serverId]),
             'baselines' => Db::all('SELECT * FROM file_integrity_baselines WHERE tenant_id = ? AND server_id = ?', [$tenantId, $serverId]),
@@ -1738,19 +1816,62 @@ final class Protection
 
         $rawToEncrypt = json_encode($package, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 
-        // AES-256-GCM encryption with PBKDF2 derived key
-        $salt = random_bytes(16);
-        $iv = random_bytes(12);
-        $key = hash_pbkdf2('sha256', $passphrase, $salt, 10000, 32, true);
-        $tag = '';
-        $ciphertext = openssl_encrypt($rawToEncrypt, 'aes-256-gcm', $key, OPENSSL_RAW_DATA, $iv, $tag);
+        $encContainer = [];
 
-        $encContainer = json_encode([
-            'salt' => base64_encode($salt),
-            'iv' => base64_encode($iv),
-            'tag' => base64_encode($tag),
-            'ciphertext' => base64_encode($ciphertext),
-        ]);
+        if (!empty($passphrase)) {
+            // Argon2id mode
+            if (strlen($passphrase) < 8) {
+                throw ApiError::validation('passphrase', 'Dış yedek şifreleme parolası en az 8 karakter olmalıdır.');
+            }
+            $salt = random_bytes(SODIUM_CRYPTO_PWHASH_SALTBYTES);
+            $streamKey = sodium_crypto_pwhash(
+                SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_KEYBYTES,
+                $passphrase,
+                $salt,
+                SODIUM_CRYPTO_PWHASH_OPSLIMIT_INTERACTIVE,
+                SODIUM_CRYPTO_PWHASH_MEMLIMIT_INTERACTIVE,
+                SODIUM_CRYPTO_PWHASH_ALG_ARGON2ID13
+            );
+            $encContainer['mode'] = 'argon2id_passphrase';
+            $encContainer['salt'] = base64_encode($salt);
+        } else {
+            // X25519 sealed box mode
+            $pubKeyB64 = (string) Settings::get('backup_recovery_public_key');
+            if ($pubKeyB64 === '') {
+                $pair = self::generateRecoveryKeyPair();
+                $pubKeyB64 = $pair['public_key'];
+            }
+            $pubKeyBin = base64_decode($pubKeyB64, true);
+            $streamKey = random_bytes(SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_KEYBYTES);
+            $sealedKey = sodium_crypto_box_seal($streamKey, $pubKeyBin);
+
+            $encContainer['mode'] = 'x25519_seal';
+            $encContainer['sealed_key'] = base64_encode($sealedKey);
+        }
+
+        // Encrypt with libsodium secretstream (chunked & verified)
+        [$state, $header] = sodium_crypto_secretstream_xchacha20poly1305_init_push($streamKey);
+        $encContainer['header'] = base64_encode($header);
+
+        $chunkSize = 65536;
+        $chunks = [];
+        $len = strlen($rawToEncrypt);
+        $offset = 0;
+        while ($offset < $len) {
+            $isLast = ($offset + $chunkSize >= $len);
+            $chunk = substr($rawToEncrypt, $offset, $chunkSize);
+            $tag = $isLast ? SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_TAG_FINAL : SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_TAG_MESSAGE;
+            $encChunk = sodium_crypto_secretstream_xchacha20poly1305_push($state, $chunk, '', $tag);
+            $chunks[] = base64_encode($encChunk);
+            $offset += $chunkSize;
+        }
+        if (empty($chunks)) {
+            $encChunk = sodium_crypto_secretstream_xchacha20poly1305_push($state, '', '', SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_TAG_FINAL);
+            $chunks[] = base64_encode($encChunk);
+        }
+        $encContainer['chunks'] = $chunks;
+
+        $encContainerJson = json_encode($encContainer);
 
         $backupDir = dirname(__DIR__, 2) . '/storage/backups';
         if (!is_dir($backupDir)) {
@@ -1759,45 +1880,118 @@ final class Protection
 
         $fileName = 'protection-export-' . $now . '-' . bin2hex(random_bytes(4)) . '.enc';
         $fullPath = $backupDir . '/' . $fileName;
-        file_put_contents($fullPath, $encContainer);
+        file_put_contents($fullPath, $encContainerJson);
 
         Audit::log('protection.backup_export', $actor, $fileName, [
             'manifest' => $manifest,
-            'file_size' => strlen($encContainer),
+            'file_size' => strlen($encContainerJson),
+            'mode' => $encContainer['mode'],
         ]);
 
         return [
             'ok' => true,
             'file_name' => $fileName,
-            'file_size' => strlen($encContainer),
+            'file_size' => strlen($encContainerJson),
             'manifest' => $manifest,
+            'mode' => $encContainer['mode'],
         ];
     }
 
     public static function simulateRecoveryDrill(
         string $encContainerJson,
-        string $passphrase,
+        ?string $keyOrPassphrase,
         array $actor
     ): array {
         $container = json_decode($encContainerJson, true);
-        if (!is_array($container) || empty($container['salt']) || empty($container['iv']) || empty($container['tag']) || empty($container['ciphertext'])) {
-            throw ApiError::validation('package', 'Geçersiz veya bozuk şifreli yedek paketi formatı.');
+        if (!is_array($container) || empty($container['header']) || empty($container['chunks'])) {
+            // Also support legacy format if testing backward compatibility, or throw drill_decrypt_failed
+            if (!empty($container['salt']) && !empty($container['ciphertext'])) {
+                $salt = base64_decode((string) $container['salt'], true);
+                $iv = base64_decode((string) $container['iv'], true);
+                $tag = base64_decode((string) $container['tag'], true);
+                $ciphertext = base64_decode((string) $container['ciphertext'], true);
+                $key = hash_pbkdf2('sha256', (string) $keyOrPassphrase, $salt, 10000, 32, true);
+                $decrypted = openssl_decrypt($ciphertext, 'aes-256-gcm', $key, OPENSSL_RAW_DATA, $iv, $tag);
+                if ($decrypted === false) {
+                    throw new ApiError('Kurtarma tatbikatı başarısız: Parola hatalı veya şifreli yedek verisi bozulmuş.', 400, 'drill_decrypt_failed');
+                }
+                $package = json_decode($decrypted, true);
+            } else {
+                throw ApiError::validation('package', 'Geçersiz veya bozuk şifreli yedek paketi formatı.');
+            }
+        } else {
+            $mode = $container['mode'] ?? 'argon2id_passphrase';
+            $header = base64_decode((string) $container['header'], true);
+            $streamKey = null;
+
+            if ($mode === 'x25519_seal') {
+                $privKeyRaw = is_file((string) $keyOrPassphrase) ? trim((string) file_get_contents($keyOrPassphrase)) : trim((string) $keyOrPassphrase);
+                $privKeyBin = base64_decode($privKeyRaw, true);
+                if ($privKeyBin === false || strlen($privKeyBin) !== SODIUM_CRYPTO_BOX_SECRETKEYBYTES) {
+                    if (strlen($privKeyRaw) === SODIUM_CRYPTO_BOX_SECRETKEYBYTES) {
+                        $privKeyBin = $privKeyRaw;
+                    } else {
+                        throw new ApiError('Kurtarma tatbikatı başarısız: Geçersiz özel anahtar.', 400, 'drill_decrypt_failed');
+                    }
+                }
+                $sealedKey = base64_decode((string) ($container['sealed_key'] ?? ''), true);
+                try {
+                    $pubKey = sodium_crypto_box_publickey_from_secretkey($privKeyBin);
+                    $keypair = sodium_crypto_box_keypair_from_secretkey_and_publickey($privKeyBin, $pubKey);
+                    $streamKey = sodium_crypto_box_seal_open($sealedKey, $keypair);
+                } catch (\Throwable) {
+                    $streamKey = false;
+                }
+                if ($streamKey === false) {
+                    throw new ApiError('Kurtarma tatbikatı başarısız: Parola veya anahtar hatalı.', 400, 'drill_decrypt_failed');
+                }
+            } elseif ($mode === 'argon2id_passphrase') {
+                if (empty($keyOrPassphrase)) {
+                    throw new ApiError('Kurtarma tatbikatı başarısız: Parola gereklidir.', 400, 'drill_decrypt_failed');
+                }
+                $salt = base64_decode((string) ($container['salt'] ?? ''), true);
+                if ($salt === false || strlen($salt) !== SODIUM_CRYPTO_PWHASH_SALTBYTES) {
+                    throw new ApiError('Kurtarma tatbikatı başarısız: Bozuk tuz verisi.', 400, 'drill_decrypt_failed');
+                }
+                $streamKey = sodium_crypto_pwhash(
+                    SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_KEYBYTES,
+                    $keyOrPassphrase,
+                    $salt,
+                    SODIUM_CRYPTO_PWHASH_OPSLIMIT_INTERACTIVE,
+                    SODIUM_CRYPTO_PWHASH_MEMLIMIT_INTERACTIVE,
+                    SODIUM_CRYPTO_PWHASH_ALG_ARGON2ID13
+                );
+            } else {
+                throw ApiError::validation('package', 'Bilinmeyen şifreleme modu.');
+            }
+
+            if (!$header || strlen($header) !== SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_HEADERBYTES) {
+                throw new ApiError('Kurtarma tatbikatı başarısız: Bozuk akış başlığı.', 400, 'drill_decrypt_failed');
+            }
+
+            try {
+                $pullState = sodium_crypto_secretstream_xchacha20poly1305_init_pull($header, $streamKey);
+            } catch (\Throwable) {
+                throw new ApiError('Kurtarma tatbikatı başarısız: Parola veya anahtar hatalı.', 400, 'drill_decrypt_failed');
+            }
+
+            $plaintext = '';
+            foreach ($container['chunks'] as $chunkB64) {
+                $chunkCipher = base64_decode((string) $chunkB64, true);
+                if ($chunkCipher === false) {
+                    throw new ApiError('Kurtarma tatbikatı başarısız: Bozuk parça verisi.', 400, 'drill_decrypt_failed');
+                }
+                $res = sodium_crypto_secretstream_xchacha20poly1305_pull($pullState, $chunkCipher);
+                if ($res === false) {
+                    throw new ApiError('Kurtarma tatbikatı başarısız: Parola hatalı veya şifreli yedek verisi bozulmuş.', 400, 'drill_decrypt_failed');
+                }
+                [$msg, $tag] = $res;
+                $plaintext .= $msg;
+            }
+            $package = json_decode($plaintext, true);
         }
 
-        $salt = base64_decode((string) $container['salt'], true);
-        $iv = base64_decode((string) $container['iv'], true);
-        $tag = base64_decode((string) $container['tag'], true);
-        $ciphertext = base64_decode((string) $container['ciphertext'], true);
-
-        $key = hash_pbkdf2('sha256', $passphrase, $salt, 10000, 32, true);
-        $decrypted = openssl_decrypt($ciphertext, 'aes-256-gcm', $key, OPENSSL_RAW_DATA, $iv, $tag);
-
-        if ($decrypted === false) {
-            throw new ApiError('Kurtarma tatbikatı başarısız: Parola hatalı veya şifreli yedek verisi bozulmuş.', 400, 'drill_decrypt_failed');
-        }
-
-        $package = json_decode($decrypted, true);
-        if (!is_array($package) || empty($package['manifest']) || empty($package['payload'])) {
+        if (!is_array($package) || empty($package['manifest']) || !isset($package['payload'])) {
             throw new ApiError('Kurtarma tatbikatı başarısız: Paket manifestosu veya veri yükü doğrulanamadı.', 400, 'drill_invalid_manifest');
         }
 
@@ -1810,11 +2004,10 @@ final class Protection
             throw new ApiError('Kurtarma tatbikatı başarısız: Veri yükü SHA-256 sağlama toplamı eşleşmiyor.', 400, 'drill_checksum_mismatch');
         }
 
-        // Isolated Staging Simulation (Verify in-memory SQLite without touching live MySQL/files)
+        // Isolated in-memory SQLite staging verification: NEVER touches live MySQL or game files
         $stagingPdo = new \PDO('sqlite::memory:');
         $stagingPdo->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);
 
-        // Dry-run schema
         $stagingPdo->exec('CREATE TABLE staging_paths (id INT, path TEXT, path_type TEXT)');
         $stagingPdo->exec('CREATE TABLE staging_baselines (id INT, path TEXT, sha256 TEXT)');
         $stagingPdo->exec('CREATE TABLE staging_findings (id INT, finding_id TEXT, title TEXT)');
@@ -1859,6 +2052,108 @@ final class Protection
             'manifest' => $manifest,
             'verified_counts' => $verifiedCounts,
             'message' => 'Kurtarma tatbikatı izole staging ortamında başarıyla tamamlandı. Canlı sunucuya veya veritabanına dokunulmadı.',
+        ];
+    }
+
+    public static function uploadOffsiteSftp(string $filePath, array $sftpConfig, array $actor, ?object $client = null): array
+    {
+        if (!is_file($filePath) || !is_readable($filePath)) {
+            throw ApiError::validation('file', 'Yüklenecek yedek dosyası bulunamadı.');
+        }
+
+        $remoteDir = rtrim((string) ($sftpConfig['remote_dir'] ?? '/backups'), '/');
+        $pinnedHostKey = (string) ($sftpConfig['host_key'] ?? '');
+        $retentionCount = (int) ($sftpConfig['retention_count'] ?? 10);
+
+        if ($client !== null) {
+            $sftp = $client;
+        } else {
+            $host = (string) ($sftpConfig['host'] ?? '');
+            $port = (int) ($sftpConfig['port'] ?? 22);
+            $user = (string) ($sftpConfig['username'] ?? '');
+            $secret = (string) ($sftpConfig['secret'] ?? '');
+
+            if ($host === '' || $user === '' || $secret === '') {
+                throw ApiError::validation('sftp', 'SFTP bağlantı bilgileri eksik.');
+            }
+
+            $sftp = new \phpseclib3\Net\SFTP($host, $port, 15);
+            $hostKey = $sftp->getServerPublicHostKey();
+            if ($hostKey) {
+                $fp = Ssh::fingerprint($hostKey);
+                if ($pinnedHostKey !== '' && !hash_equals($pinnedHostKey, $fp)) {
+                    throw new ApiError('Uzak SFTP sunucusunun anahtarı uyuşmuyor.', 409, 'host_key_mismatch');
+                }
+            }
+
+            if (!$sftp->login($user, $secret)) {
+                throw new ApiError('Uzak SFTP sunucusuna giriş başarısız.', 502, 'sftp_login_failed');
+            }
+        }
+
+        $fileName = basename($filePath);
+        $remoteTemp = $remoteDir . '/' . $fileName . '.partial';
+        $remoteFinal = $remoteDir . '/' . $fileName;
+
+        if (!$sftp->is_dir($remoteDir)) {
+            $sftp->mkdir($remoteDir, 0755, true);
+        }
+
+        $localContent = file_get_contents($filePath);
+        if (!$sftp->put($remoteTemp, $localContent)) {
+            throw new ApiError('Yedek dosyası SFTP sunucusuna yüklenemedi.', 502, 'sftp_upload_failed');
+        }
+
+        // Verify remote size
+        $remoteSize = $sftp->size($remoteTemp);
+        $localSize = strlen($localContent);
+        if ($remoteSize !== $localSize) {
+            $sftp->delete($remoteTemp);
+            throw new ApiError('SFTP yükleme doğrulaması başarısız: Uzak boyut eşleşmiyor.', 502, 'sftp_size_mismatch');
+        }
+
+        // Rename .partial to final
+        if (!$sftp->rename($remoteTemp, $remoteFinal)) {
+            throw new ApiError('SFTP yükleme tamamlanamadı: Dosya yeniden adlandırılamadı.', 502, 'sftp_rename_failed');
+        }
+
+        // Retention policy cleanup (delete older backups if count > retentionCount)
+        $retentionStatus = 'tamamlandı';
+        if ($retentionCount > 0) {
+            try {
+                $list = $sftp->rawlist($remoteDir) ?: [];
+                $backups = [];
+                foreach ($list as $fn => $info) {
+                    if (str_ends_with($fn, '.enc') && !str_ends_with($fn, '.partial')) {
+                        $backups[$fn] = $info['mtime'] ?? 0;
+                    }
+                }
+                arsort($backups);
+                $toDelete = array_slice(array_keys($backups), $retentionCount);
+                foreach ($toDelete as $oldFile) {
+                    $delOk = $sftp->delete($remoteDir . '/' . $oldFile);
+                    if (!$delOk) {
+                        $retentionStatus = 'uygulanamadı';
+                        break;
+                    }
+                }
+            } catch (\Throwable) {
+                $retentionStatus = 'uygulanamadı';
+            }
+        }
+
+        Audit::log('protection.sftp_upload', $actor, $fileName, [
+            'remote_path' => $remoteFinal,
+            'size' => $localSize,
+            'retention_status' => $retentionStatus,
+        ]);
+
+        return [
+            'ok' => true,
+            'file_name' => $fileName,
+            'remote_path' => $remoteFinal,
+            'size' => $localSize,
+            'retention_status' => $retentionStatus,
         ];
     }
 

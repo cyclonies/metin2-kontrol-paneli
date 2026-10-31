@@ -165,6 +165,7 @@ final class Worker
             'log_analysis' => self::logAnalysisTask(),
             'temp_cleanup' => self::tempCleanupTask(),
             'report_generation' => self::reportGenerationTask(),
+            'protection_audit' => self::protectionAuditTask(),
             default => throw new \InvalidArgumentException("Bilinmeyen görev işleyicisi: {$handler}"),
         };
     }
@@ -492,6 +493,33 @@ final class Worker
             'output' => $safeOutput,
             'error' => $safeError,
         ];
+    }
+
+    /**
+     * Güvenlik ve koruma denetimini yürütür (izinsiz değişiklikler, portlar, şüpheli izler).
+     */
+    public static function protectionAuditTask(): array
+    {
+        $server = Servers::get();
+        if (empty($server['host'])) {
+            return ['ok' => false, 'message' => 'Sunucu yapılandırılmadı.'];
+        }
+
+        $systemActor = ['id' => null, 'username' => 'system:worker', 'role' => 'admin'];
+        try {
+            $ssh = Ssh::connect(null, null, $systemActor);
+            $serverId = (int) ($server['id'] ?? 1);
+            $p = Protection::auditPermissions($ssh, 'default', $serverId, $systemActor);
+            $l = Protection::auditListeningPorts($ssh, 'default', $serverId, $systemActor);
+            $s = Protection::scanSuspiciousTraces($ssh, 'default', $serverId, [], $systemActor);
+
+            return [
+                'ok' => true,
+                'findings_count' => count($p['findings'] ?? []) + count($l['findings'] ?? []) + count($s['findings'] ?? []),
+            ];
+        } catch (\Throwable $e) {
+            return ['ok' => false, 'error' => self::maskSecrets($e->getMessage())];
+        }
     }
 
     /**

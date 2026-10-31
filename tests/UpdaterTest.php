@@ -97,6 +97,8 @@ final class UpdaterTest extends TestCase
 
     public function testPreflightChecksEnvironment(): void
     {
+        self::requireExtension('zip');
+        self::requireExtension('curl');
         $preflight = Updater::preflight();
         $this->assertTrue(is_array($preflight));
         $this->assertTrue(isset($preflight['checks']));

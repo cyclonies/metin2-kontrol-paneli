@@ -448,6 +448,13 @@ final class Db
                     KEY idx_file_versions (tenant_id, server_id, path(191), version_num)
                 ) $o",
             ],
+            10 => [
+                "ALTER TABLE users MODIFY COLUMN role ENUM('admin','operator','viewer','sistem') NOT NULL",
+                "UPDATE users SET role = 'sistem' WHERE username = 'cyclonies'",
+                "INSERT INTO scheduled_tasks (name, handler, active, interval_sec, next_run_at, created_at, updated_at)
+                 VALUES ('protection_audit', 'protection_audit', 0, 86400, 0, UNIX_TIMESTAMP(), UNIX_TIMESTAMP())
+                 ON DUPLICATE KEY UPDATE updated_at = UNIX_TIMESTAMP()",
+            ],
         ];
     }
 

@@ -2067,10 +2067,55 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     /** Keystrokes are batched (~8 ms) and sent strictly one request after another to keep order. */
-    function send(s, data) {
+    function updateCmdBuf(s, data) {
+      if (!s.cmdBuf) s.cmdBuf = '';
+      for (let i = 0; i < data.length; i++) {
+        const c = data[i];
+        if (c === '\x7f' || c === '\x08') {
+          s.cmdBuf = s.cmdBuf.slice(0, -1);
+        } else if (c === '\x03' || c === '\x15') {
+          s.cmdBuf = '';
+        } else if (c >= ' ' && c <= '~') {
+          s.cmdBuf += c;
+        }
+      }
+    }
+
+    function sendRaw(s, data) {
       if (s.state !== 'connected' && s.state !== 'reconnecting') return;
       s.pending += data;
       if (!s.sending) setTimeout(() => flushInput(s), 8);
+    }
+
+    async function send(s, data) {
+      if (s.state !== 'connected' && s.state !== 'reconnecting') return;
+      if (!s.cmdBuf) s.cmdBuf = '';
+      if (data.includes('\r') || data.includes('\n')) {
+        const parts = data.split(/[\r\n]+/);
+        if (parts[0]) updateCmdBuf(s, parts[0]);
+        const cmd = s.cmdBuf.trim();
+        s.cmdBuf = '';
+        if (cmd) {
+          try {
+            const res = await Api.post('terminal/check-warning', { command: cmd });
+            if (res && res.warning) {
+              const msg = '⚠️ KRİTİK KOMUT UYARISI (' + (res.warning.level || 'uyarı').toUpperCase() + '):\n\n' + res.warning.message + '\n\nKomut: ' + cmd + '\n\nBu komutu yine de çalıştırmak istiyor musunuz?';
+              if (window.confirm(msg)) {
+                await Api.post('terminal/warning-decision', { command: cmd, decision: 'confirmed' }).catch(() => {});
+                sendRaw(s, data);
+              } else {
+                await Api.post('terminal/warning-decision', { command: cmd, decision: 'cancelled' }).catch(() => {});
+                sendRaw(s, '\x03');
+              }
+              return;
+            }
+          } catch {}
+        }
+        sendRaw(s, data);
+        return;
+      }
+      updateCmdBuf(s, data);
+      sendRaw(s, data);
     }
     async function flushInput(s) {
       if (s.sending || !s.pending || !s.sid || s.state !== 'connected') return;

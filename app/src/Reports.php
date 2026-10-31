@@ -33,6 +33,7 @@ final class Reports
             'backups' => self::backupStats($since),
             'updates' => self::updateHistory($since),
             'security' => self::securityEvents($since),
+            'protection' => self::protectionStats($since),
             'tasks' => self::taskStats($since),
         ];
     }
@@ -296,6 +297,67 @@ final class Reports
     }
 
     /**
+     * Protection findings and audit statistics.
+     */
+    public static function protectionStats(int $since): array
+    {
+        if (!Db::configured()) {
+            return [
+                'total_findings' => 0,
+                'open_findings' => 0,
+                'accepted_findings' => 0,
+                'resolved_findings' => 0,
+                'by_severity' => [],
+                'findings' => [],
+            ];
+        }
+
+        try {
+            $rows = Db::all(
+                "SELECT id, finding_id, category, severity, title, status, risk_accepted, first_seen_at, last_seen_at, created_at "
+                . "FROM protection_findings WHERE updated_at >= ? OR created_at >= ? ORDER BY last_seen_at DESC LIMIT 100",
+                [$since, $since]
+            );
+
+            $bySeverity = ['critical' => 0, 'high' => 0, 'medium' => 0, 'low' => 0, 'info' => 0];
+            $open = 0;
+            $accepted = 0;
+            $resolved = 0;
+
+            foreach ($rows as $r) {
+                $sev = (string) ($r['severity'] ?? 'info');
+                $bySeverity[$sev] = ($bySeverity[$sev] ?? 0) + 1;
+
+                if (!empty($r['risk_accepted'])) {
+                    $accepted++;
+                } elseif ($r['status'] === 'resolved') {
+                    $resolved++;
+                } else {
+                    $open++;
+                }
+            }
+
+            return [
+                'total_findings' => count($rows),
+                'open_findings' => $open,
+                'accepted_findings' => $accepted,
+                'resolved_findings' => $resolved,
+                'by_severity' => $bySeverity,
+                'findings' => $rows,
+            ];
+        } catch (Throwable) {
+            return [
+                'total_findings' => 0,
+                'open_findings' => 0,
+                'accepted_findings' => 0,
+                'resolved_findings' => 0,
+                'by_severity' => [],
+                'findings' => [],
+            ];
+        }
+    }
+
+    /**
      * Scheduled task execution statistics.
      */
     public static function taskStats(int $since): array
@@ -469,6 +531,26 @@ final class Reports
                 }
                 break;
 
+            case 'protection':
+                $headers = ['İlk Görülme', 'Son Görülme', 'Kategori', 'Önem', 'Başlık', 'Durum', 'Risk Kabul'];
+                $csv .= implode(',', array_map([self::class, 'sanitizeCsvCell'], $headers)) . "\r\n";
+                if (Db::configured()) {
+                    $stats = self::protectionStats($since);
+                    foreach ($stats['findings'] as $f) {
+                        $row = [
+                            date('Y-m-d H:i:s', (int) ($f['first_seen_at'] ?? $f['created_at'])),
+                            date('Y-m-d H:i:s', (int) ($f['last_seen_at'] ?? $f['created_at'])),
+                            $f['category'] ?? '',
+                            $f['severity'] ?? '',
+                            $f['title'] ?? '',
+                            $f['status'] ?? '',
+                            !empty($f['risk_accepted']) ? 'Evet' : 'Hayır',
+                        ];
+                        $csv .= implode(',', array_map([self::class, 'sanitizeCsvCell'], $row)) . "\r\n";
+                    }
+                }
+                break;
+
             case 'summary':
             default:
                 $summary = self::summary($period);
@@ -492,6 +574,8 @@ final class Reports
                     ['Başarısız Görev Sayısı', (string) $summary['tasks']['failed']],
                     ['Görev Başarı Oranı (%)', (string) $summary['tasks']['success_rate'] . '%'],
                     ['Güvenlik Olayları Sayısı', (string) $summary['security']['count']],
+                    ['Toplam Koruma Bulgusu', (string) ($summary['protection']['total_findings'] ?? 0)],
+                    ['Açık Koruma Bulgusu', (string) ($summary['protection']['open_findings'] ?? 0)],
                 ];
 
                 foreach ($rows as $r) {

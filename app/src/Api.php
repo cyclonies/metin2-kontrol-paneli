@@ -995,12 +995,16 @@ final class Api
                 $note = $i->optStr('note', 0, 1000) ?? '';
                 return Protection::resolveFinding('default', (int) $srv['id'], $findingId, $u['display_name'], $note);
             }],
-            'POST protection/exec-readonly' => ['perm' => 'protection.view', 'fn' => function (array $u) use ($in) {
+            'POST protection/exec-readonly' => ['perm' => 'protection.manage', 'fn' => function (array $u) use ($in) {
                 $i = $in();
                 $srv = Servers::current();
                 $cmdKey = $i->str('command_key', 1, 64, 'Komut anahtarı');
                 $args = (array) ($i->has('args') ? $i->any('args', 4096) : []);
-                return Protection::executeReadOnly(Ssh::connect(null, null, $u), 'default', (int) $srv['id'], $cmdKey, $args, $u);
+                $ssh = Ssh::connect(null, null, $u);
+                if (isset($args['path'])) {
+                    Protection::validateExecReadOnlyPath((string) $args['path'], $ssh);
+                }
+                return Protection::executeReadOnly($ssh, 'default', (int) $srv['id'], $cmdKey, $args, $u);
             }],
 
             /* ---------------- K2 integrity routes ---------------- */
@@ -1050,22 +1054,22 @@ final class Api
             }],
 
             /* ---------------- K3 audits routes ---------------- */
-            'POST protection/audit/permissions' => ['perm' => 'protection.view', 'fn' => function (array $u) {
+            'POST protection/audit/permissions' => ['perm' => 'protection.manage', 'fn' => function (array $u) {
                 $srv = Servers::current();
                 return Protection::auditPermissions(Ssh::connect(null, null, $u), 'default', (int) $srv['id'], $u);
             }],
-            'POST protection/audit/ports' => ['perm' => 'protection.view', 'fn' => function (array $u) {
+            'POST protection/audit/ports' => ['perm' => 'protection.manage', 'fn' => function (array $u) {
                 $srv = Servers::current();
                 return Protection::auditListeningPorts(Ssh::connect(null, null, $u), 'default', (int) $srv['id'], $u);
             }],
-            'POST protection/audit/secrets' => ['perm' => 'protection.view', 'fn' => function (array $u) use ($in) {
+            'POST protection/audit/secrets' => ['perm' => 'protection.manage', 'fn' => function (array $u) use ($in) {
                 $srv = Servers::current();
                 $webRoot = $in()->str('webroot', 2, 500, 'Web kök dizini');
                 return Protection::auditWebSecrets(Ssh::connect(null, null, $u), 'default', (int) $srv['id'], $webRoot, $u);
             }],
 
             /* ---------------- K4 suspicious traces route ---------------- */
-            'POST protection/scan/suspicious-traces' => ['perm' => 'protection.view', 'fn' => function (array $u) use ($in) {
+            'POST protection/scan/suspicious-traces' => ['perm' => 'protection.manage', 'fn' => function (array $u) use ($in) {
                 $srv = Servers::current();
                 $i = $in();
                 $options = [
