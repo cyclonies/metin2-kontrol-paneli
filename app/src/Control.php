@@ -35,12 +35,6 @@ final class Control
             $action = 'start';
         }
 
-        if (in_array($action, ['stop', 'restart'], true)) {
-            $stop = self::answerPrompt($ssh, $stop, $inputs['stop'] ?? null, 'stop');
-        }
-        if (in_array($action, ['start', 'restart'], true)) {
-            $start = self::answerPrompt($ssh, $start, $inputs['start'] ?? null, 'start');
-        }
         if (in_array($action, ['start', 'restart'], true) && !empty($channels) && $channels !== 'all') {
             if (preg_match('/^[0-9\s]+$/', $channels)) {
                 $chStr = trim($channels);
@@ -48,10 +42,18 @@ final class Control
                     $start = preg_replace('/admin_panel\.py\s+start/', 'start.py --whichchan=' . Ssh::q($chStr), $start);
                 } elseif (str_contains($start, 'start.py')) {
                     $start .= ' --whichchan=' . Ssh::q($chStr);
-                } else {
-                    $start .= ' --whichchan=' . Ssh::q($chStr);
+                } elseif (str_contains($start, 'admin.sh')) {
+                    $chCount = max(1, count(preg_split('/\s+/', $chStr)));
+                    $start = preg_replace('/admin\.sh\s+1\b/', 'admin.sh 1 ' . $chCount, $start);
                 }
             }
+        }
+
+        if (in_array($action, ['stop', 'restart'], true)) {
+            $stop = self::answerPrompt($ssh, $stop, $inputs['stop'] ?? null, 'stop');
+        }
+        if (in_array($action, ['start', 'restart'], true)) {
+            $start = self::answerPrompt($ssh, $start, $inputs['start'] ?? null, 'start');
         }
         $result = match ($action) {
             'start' => ['job' => self::background($ssh, $start, 'start')],
