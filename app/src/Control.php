@@ -425,15 +425,18 @@ final class Control
     {
         $p = Servers::profile($ssh->server);
         $q = [Ssh::class, 'q'];
+        $root = Profile::get('root', $p);
+        $questDir = Profile::get('quest', $p);
+        $backupDir = Profile::get('backup', $p);
+
         $result = match ($id) {
-            'quest' => ['output' => self::foreground($ssh, 'if [ -f ' . $q(Profile::get('root', $p) . '/main/admin_panel.py') . ' ]; then cd ' . $q(Profile::get('root', $p) . '/main') . ' && python3 admin_panel.py 777; else cd ' . $q(Profile::get('root', $p)) . ' && python3 admin_panel.py 777; fi', 300)],
+            'quest' => ['output' => self::foreground($ssh, 'if [ -f /usr/home/admin.sh ]; then cd /usr/home && sh admin.sh 4; elif [ -f ' . $q($questDir . '/make.sh') . ' ]; then cd ' . $q($questDir) . ' && sh make.sh; elif [ -f ' . $q($root . '/main/admin_panel.py') . ' ]; then cd ' . $q($root . '/main') . ' && python3 admin_panel.py 777; else cd ' . $q($questDir) . ' && if [ -r quest_list ]; then rm -rf object && mkdir object && while read l; do [ -n "$l" ] && ./qc "$l"; done < quest_list; fi; fi', 300)],
             'backup' => ['job' => self::background(
                 $ssh,
-                'mkdir -p ' . $q(Profile::get('backup', $p)) . ' && tar -czf ' . $q(Profile::get('backup', $p)) . '/oyun_$(date +%Y-%m-%d_%H%M).tar.gz '
-                    . $q(Profile::get('srv', $p)) . ' ' . $q(Profile::get('share', $p)) . ' && ls -lh ' . $q(Profile::get('backup', $p)) . ' | tail -n 5',
+                'if [ -f /usr/home/admin.sh ]; then cd /usr/home && sh admin.sh 5; else mkdir -p ' . $q($backupDir) . ' && tar -czf ' . $q($backupDir) . '/oyun_$(date +%Y-%m-%d_%H%M).tar.gz ' . $q(Profile::get('srv', $p)) . ' ' . $q(Profile::get('share', $p)) . ' && ls -lh ' . $q($backupDir) . ' | tail -n 5; fi',
                 'backup'
             )],
-            'cores' => ['output' => self::foreground($ssh, 'find ' . $q(Profile::get('root', $p)) . ' -name "*.core" -type f -mtime -7 -exec ls -lh {} \; 2>/dev/null | head -n 50; echo "---"; echo "Son 7 günde oluşan core dosyaları listelendi."', 120)],
+            'cores' => ['output' => self::foreground($ssh, 'find ' . $q($root) . ' -name "*.core" -type f -mtime -7 -exec ls -lh {} \; 2>/dev/null | head -n 50; echo "---"; echo "Son 7 günde oluşan core dosyaları listelendi."', 120)],
             default => throw ApiError::validation('id', 'Geçersiz işlem.'),
         };
         Audit::log('quick.' . $id, $actor);

@@ -1101,9 +1101,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   /* ---------- quick actions ---------- */
   const Quick = {
     items: [
-      { id: 'quest', icon: 'code', tone: 'primary', title: 'Quest derle', cmd: () => 'cd /usr/home/main && python3 admin_panel.py 777', out: true },
+      { id: 'quest', icon: 'code', tone: 'primary', title: 'Quest derle', cmd: () => 'cd /usr/home && sh admin.sh 4', out: true },
       { id: 'clear', icon: 'eraser', tone: 'warning', title: 'Temizle', cmd: t => t.clear, out: true },
-      { id: 'backup', icon: 'archive', tone: 'success', title: 'Oyun yedeği', cmd: t => `tar -czf ${t.backup}/oyun_….tar.gz`, job: true },
+      { id: 'backup', icon: 'archive', tone: 'success', title: 'Oyun yedeği', cmd: () => 'cd /usr/home && sh admin.sh 5', job: true },
       { id: 'cores', icon: 'alert', tone: 'danger', title: 'Çökme kontrolü', cmd: t => `find ${t.root} -name "*.core"`, out: true },
     ],
     render() {
