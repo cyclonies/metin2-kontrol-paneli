@@ -240,6 +240,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     diff: { title: 'Dosya Karşılaştırıcı', perm: 'files.read' },
     protection: { title: 'Koruma ve Güvenlik İzleme', perm: 'protection.view' },
     timeline: { title: 'Olay Zaman Çizelgesi', perm: 'timeline.view' },
+    serverinfo: { title: 'Sunucu Kimlik Kartı', perm: 'serverinfo.view' },
     security: { title: 'Güvenlik Merkezi', perm: 'settings.manage' },
     'sec-pf': { title: 'Güvenlik duvarı (PF)', perm: 'settings.manage', section: 'security', tab: 'pf' },
     'sec-fail2ban': { title: 'Fail2ban', perm: 'settings.manage', section: 'security', tab: 'fail2ban' },
@@ -331,6 +332,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (name === 'diff') Diff.enter();
     if (name === 'protection') Prot.enter();
     if (name === 'timeline') TimelineView.enter();
+    if (name === 'serverinfo') ServerCardView.enter();
     if (section === 'security') { Sec.enter(VIEWS[name].tab || 'overview'); Build.refresh(); }
     if (name === 'users') Users.load();
     if (name === 'account') Account.render();
@@ -5608,6 +5610,255 @@ async loadCrashes() {
       } catch (err) {
         fail(err);
       }
+    }
+  };
+
+  const ServerCardView = {
+    _bound: false,
+    currentCard: null,
+
+    async enter() {
+      this.bindEvents();
+      await this.load();
+    },
+
+    bindEvents() {
+      if (this._bound) return;
+      this._bound = true;
+
+      $('#serverinfo-refresh-btn')?.addEventListener('click', () => this.load());
+      $('#serverinfo-mask-toggle')?.addEventListener('change', () => this.load());
+      $('#serverinfo-snapshot-btn')?.addEventListener('click', () => this.takeSnapshot());
+      $('#serverinfo-diff-btn')?.addEventListener('click', () => this.showDiff());
+      $('#serverinfo-diff-close')?.addEventListener('click', () => $('#serverinfo-diff-modal')?.close());
+      $('#serverinfo-export-md-btn')?.addEventListener('click', () => this.exportFile('markdown'));
+      $('#serverinfo-export-json-btn')?.addEventListener('click', () => this.exportFile('json'));
+    },
+
+    async load() {
+      const mask = $('#serverinfo-mask-toggle')?.checked ? '1' : '0';
+      try {
+        const res = await api('GET', 'serverinfo/card?mask_ips=' + mask);
+        if (!res.ok) {
+          toast(res.message || 'Sunucu kartı alınamadı.', { type: 'error' });
+          return;
+        }
+        this.currentCard = res.card;
+        this.renderCard(res.card, res);
+      } catch (err) {
+        fail(err);
+      }
+    },
+
+    async takeSnapshot() {
+      try {
+        toast('Anlık görüntü alınıyor…');
+        const res = await api('POST', 'serverinfo/card/snapshot');
+        if (res.ok) {
+          toast('Sunucu kimlik kartı başarıyla kaydedildi!', { type: 'success' });
+          await this.load();
+        }
+      } catch (err) {
+        fail(err);
+      }
+    },
+
+    async showDiff() {
+      const modal = $('#serverinfo-diff-modal');
+      const body = $('#serverinfo-diff-content');
+      if (!modal || !body) return;
+      modal.showModal();
+      body.innerHTML = '<div class="ta-c muted p-4">Farklar hesaplanıyor…</div>';
+
+      try {
+        const res = await api('GET', 'serverinfo/card/diff');
+        if (!res.ok || !res.has_diff) {
+          body.innerHTML = '<div class="p-3 muted">' + esc(res.message || 'Karşılaştırılacak fark bulunamadı.') + '</div>';
+          return;
+        }
+
+        const d = res.diff;
+        if (!d.has_changes) {
+          body.innerHTML = '<div class="alert alert--success mb-0"><i data-i="check-circle"></i> İki anlık görüntü arasında hiçbir fark tespit edilmedi; sistem bütünlüğü tam.</div>';
+          icons();
+          return;
+        }
+
+        let html = '';
+        if (d.packages.added.length || d.packages.removed.length || d.packages.changed.length) {
+          html += '<h4 class="mt-2 mb-1">Paket Değişiklikleri</h4><ul class="mb-3">';
+          d.packages.added.forEach(p => html += '<li class="text-success">+ Yeni Paket: <strong>' + esc(p.name) + '</strong> (' + esc(p.version) + ')</li>');
+          d.packages.removed.forEach(p => html += '<li class="text-danger">- Kaldırılan Paket: <strong>' + esc(p.name) + '</strong> (' + esc(p.version) + ')</li>');
+          d.packages.changed.forEach(p => html += '<li class="text-warning">~ Güncellenen: <strong>' + esc(p.name) + '</strong> (' + esc(p.old) + ' → ' + esc(p.new) + ')</li>');
+          html += '</ul>';
+        }
+
+        if (d.binaries.added.length || d.binaries.removed.length || d.binaries.changed.length) {
+          html += '<h4 class="mt-2 mb-1">Oyun Binary Değişiklikleri</h4><ul class="mb-3">';
+          d.binaries.added.forEach(b => html += '<li class="text-success">+ Yeni Binary: <strong>' + esc(b.rel) + '</strong></li>');
+          d.binaries.removed.forEach(b => html += '<li class="text-danger">- Silinen Binary: <strong>' + esc(b.rel) + '</strong></li>');
+          d.binaries.changed.forEach(b => html += '<li class="text-warning">~ Değişen Binary SHA256: <strong>' + esc(b.rel) + '</strong> (Eski: <code>' + esc((b.old_sha256||'').slice(0,12)) + '…</code> → Yeni: <code>' + esc((b.new_sha256||'').slice(0,12)) + '…</code>)</li>');
+          html += '</ul>';
+        }
+
+        if (d.configs.added.length || d.configs.removed.length || d.configs.changed.length) {
+          html += '<h4 class="mt-2 mb-1">Yapılandırma Dosyası Değişiklikleri</h4><ul class="mb-3">';
+          d.configs.changed.forEach(c => html += '<li class="text-warning">~ Değişen Ayar Dosyası (Hash): <strong>' + esc(c.path) + '</strong></li>');
+          html += '</ul>';
+        }
+
+        if (d.ports.opened.length || d.ports.closed.length) {
+          html += '<h4 class="mt-2 mb-1">Port Değişiklikleri</h4><ul class="mb-3">';
+          d.ports.opened.forEach(p => html += '<li class="text-success">+ Yeni Açılan Port: <strong>' + esc(p.port) + '/' + esc(p.proto) + '</strong> (' + esc(p.command) + ')</li>');
+          d.ports.closed.forEach(p => html += '<li class="text-danger">- Kapanan Port: <strong>' + esc(p.port) + '/' + esc(p.proto) + '</strong> (' + esc(p.command) + ')</li>');
+          html += '</ul>';
+        }
+
+        if (d.cron.added.length || d.cron.removed.length) {
+          html += '<h4 class="mt-2 mb-1">Crontab Değişiklikleri</h4><ul class="mb-3">';
+          d.cron.added.forEach(c => html += '<li class="text-success">+ Yeni Cron: <code>' + esc(c) + '</code></li>');
+          d.cron.removed.forEach(c => html += '<li class="text-danger">- Kaldırılan Cron: <code>' + esc(c) + '</code></li>');
+          html += '</ul>';
+        }
+
+        body.innerHTML = html;
+        icons();
+      } catch (err) {
+        body.innerHTML = '<div class="text-danger p-3">Hata: ' + esc(err.message) + '</div>';
+      }
+    },
+
+    async exportFile(format) {
+      try {
+        const res = await api('GET', 'serverinfo/card/export?format=' + format);
+        if (!res.ok) {
+          toast(res.message || 'Dışa aktarılamadı.', { type: 'error' });
+          return;
+        }
+        const ext = format === 'markdown' ? 'md' : 'json';
+        const mime = format === 'markdown' ? 'text/markdown' : 'application/json';
+        const blob = new Blob([res.content], { type: mime });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'server_card_' + new Date().toISOString().slice(0, 10) + '.' + ext;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        toast(format.toUpperCase() + ' olarak indirildi!', { type: 'success' });
+      } catch (err) {
+        fail(err);
+      }
+    },
+
+    renderCard(card, meta) {
+      if (!card) return;
+      const os = card.os_kernel || {};
+      const cpu = card.cpu_ram || {};
+      const counts = card.counts || {};
+
+      const lastTimeEl = $('#serverinfo-last-time');
+      if (lastTimeEl) lastTimeEl.textContent = meta.created_at ? new Date(meta.created_at * 1000).toLocaleString('tr-TR') : 'Canlı / Kaydedilmemiş';
+      const hashEl = $('#serverinfo-hash');
+      if (hashEl) hashEl.textContent = (meta.summary_hash || '-').slice(0, 16) + '…';
+
+      const osEl = $('#serverinfo-os');
+      if (osEl) osEl.textContent = (os.os || '-') + ' ' + (os.release || '') + ' (' + (os.arch || '') + ')';
+      const kernelEl = $('#serverinfo-kernel');
+      if (kernelEl) kernelEl.textContent = (os.freebsd_kernel || '-') + ' / ' + (os.freebsd_userland || '-');
+      const cpuEl = $('#serverinfo-cpu');
+      if (cpuEl) cpuEl.textContent = (cpu.cpu_model || '-') + ' (' + (cpu.cpu_cores || 0) + ' Çekirdek)';
+      const ramEl = $('#serverinfo-ram');
+      if (ramEl) ramEl.textContent = (cpu.ram_formatted || '-') + ' (' + (cpu.ram_bytes || 0).toLocaleString() + ' bayt)';
+      const mysqlEl = $('#serverinfo-mysql');
+      if (mysqlEl) mysqlEl.textContent = card.mysql_version || '-';
+      const panelVerEl = $('#serverinfo-panel-ver');
+      if (panelVerEl) panelVerEl.textContent = card.panel_version || '-';
+
+      const qEl = $('#serverinfo-cnt-quest'); if (qEl) qEl.textContent = counts.quest_files || 0;
+      const lEl = $('#serverinfo-cnt-locale'); if (lEl) lEl.textContent = counts.locale_files || 0;
+      const pkEl = $('#serverinfo-cnt-pkgs'); if (pkEl) pkEl.textContent = (card.packages || []).length;
+      const ptEl = $('#serverinfo-cnt-ports'); if (ptEl) ptEl.textContent = (card.listening_ports || []).length;
+      const crEl = $('#serverinfo-cnt-cores'); if (crEl) crEl.textContent = (card.binaries || []).length;
+      const cfgEl = $('#serverinfo-cnt-configs'); if (cfgEl) cfgEl.textContent = (card.configs || []).length;
+
+      // Interfaces
+      const ifContainer = $('#serverinfo-interfaces-list');
+      if (ifContainer) {
+        if (!card.interfaces || card.interfaces.length === 0) {
+          ifContainer.innerHTML = '<div class="muted">Ağ arayüzü bulunamadı.</div>';
+        } else {
+          let ifHtml = '<table class="table table--sm"><thead><tr><th>Arayüz</th><th>Durum</th><th>IP</th><th>MAC</th></tr></thead><tbody>';
+          card.interfaces.forEach(i => {
+            ifHtml += '<tr><td><strong>' + esc(i.name) + '</strong></td><td>' + esc(i.status) + '</td><td>' + esc((i.ips || []).join(', ')) + '</td><td><code>' + esc(i.mac || '-') + '</code></td></tr>';
+          });
+          ifHtml += '</tbody></table>';
+          ifContainer.innerHTML = ifHtml;
+        }
+      }
+
+      // Ports
+      const portContainer = $('#serverinfo-ports-list');
+      if (portContainer) {
+        if (!card.listening_ports || card.listening_ports.length === 0) {
+          portContainer.innerHTML = '<div class="muted">Dinleyen port bilgisi yok.</div>';
+        } else {
+          let pHtml = '<table class="table table--sm"><thead><tr><th>Port</th><th>Proto</th><th>Komut</th><th>PID</th></tr></thead><tbody>';
+          card.listening_ports.forEach(p => {
+            pHtml += '<tr><td><strong>' + esc(p.port) + '</strong></td><td>' + esc(p.proto) + '</td><td>' + esc(p.command) + '</td><td>' + esc(p.pid) + '</td></tr>';
+          });
+          pHtml += '</tbody></table>';
+          portContainer.innerHTML = pHtml;
+        }
+      }
+
+      // Binaries & Configs
+      const binContainer = $('#serverinfo-binaries-list');
+      if (binContainer) {
+        let bHtml = '<table class="table table--sm"><thead><tr><th>Öğe</th><th>Boyut</th><th>mtime</th><th>SHA256</th></tr></thead><tbody>';
+        (card.binaries || []).forEach(b => {
+          const mDate = b.mtime ? new Date(b.mtime * 1000).toLocaleString('tr-TR') : '-';
+          bHtml += '<tr><td><strong>' + esc(b.name) + '</strong> (' + esc(b.bin) + ')</td><td>' + ((b.size || 0) / 1048576).toFixed(2) + ' MB</td><td>' + esc(mDate) + '</td><td><code>' + esc(b.sha256 || '-') + '</code></td></tr>';
+        });
+        (card.configs || []).forEach(c => {
+          bHtml += '<tr><td><strong>' + esc(c.path) + '</strong> (Yapılandırma)</td><td>-</td><td>-</td><td><code>' + esc(c.sha256 || '-') + '</code></td></tr>';
+        });
+        bHtml += '</tbody></table>';
+        binContainer.innerHTML = bHtml;
+      }
+
+      // Packages
+      const pkgContainer = $('#serverinfo-packages-list');
+      if (pkgContainer) {
+        if (!card.packages || card.packages.length === 0) {
+          pkgContainer.innerHTML = '<div class="muted">Paket listesi boş.</div>';
+        } else {
+          let pkHtml = '<ul class="m-0 p-0" style="list-style:none;">';
+          card.packages.slice(0, 100).forEach(pkg => {
+            pkHtml += '<li class="py-1 border-bottom"><strong>' + esc(pkg.name) + '</strong> <span class="muted">(' + esc(pkg.version) + ')</span> — ' + esc(pkg.comment || '') + '</li>';
+          });
+          pkHtml += '</ul>';
+          pkgContainer.innerHTML = pkHtml;
+        }
+      }
+
+      // Cron
+      const cronContainer = $('#serverinfo-cron-list');
+      if (cronContainer) {
+        if (!card.crontab || card.crontab.length === 0) {
+          cronContainer.innerHTML = '<div class="muted">Crontab girdisi yok.</div>';
+        } else {
+          let cHtml = '<ul class="m-0 p-0" style="list-style:none;">';
+          card.crontab.forEach(cr => {
+            cHtml += '<li class="py-1 border-bottom"><code>' + esc(cr) + '</code></li>';
+          });
+          cHtml += '</ul>';
+          cronContainer.innerHTML = cHtml;
+        }
+      }
+
+      icons();
     }
   };
 

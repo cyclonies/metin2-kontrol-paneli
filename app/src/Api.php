@@ -420,7 +420,7 @@ final class Api
                     return ['enabled' => false, 'ok' => true, 'has_issues' => false, 'errors' => [], 'warnings' => []];
                 }
                 $target = $q()->optStr('target', 1, 100) ?: 'all';
-                $server = Servers::get();
+                $server = Servers::current();
                 if (empty($server['host'])) {
                     return ['enabled' => true, 'has_server' => false, 'ok' => true, 'has_issues' => false, 'errors' => [], 'warnings' => []];
                 }
@@ -932,6 +932,110 @@ final class Api
                     'csv' => Timeline::exportCsv(array_filter($filters, fn($v) => $v !== null && $v !== '' && $v !== 0)),
                 ];
             }],
+            /* ---------------- serverinfo (Faz 8) ---------------- */
+            'GET serverinfo/card' => ['perm' => 'serverinfo.view', 'fn' => function (array $u) use ($q) {
+                $maskIps = $q()->optStr('mask_ips', 1, 10) !== '0';
+                $latest = ServerCard::getLatestSnapshot();
+                if ($latest) {
+                    $card = json_decode($latest['card_json'], true) ?: [];
+                    return [
+                        'ok' => true,
+                        'has_snapshot' => true,
+                        'snapshot_id' => (int)$latest['id'],
+                        'created_at' => (int)$latest['created_at'],
+                        'summary_hash' => $latest['summary_hash'],
+                        'card' => $card,
+                    ];
+                }
+                $server = Servers::current();
+                if (empty($server['host'])) {
+                    return [
+                        'ok' => true,
+                        'has_snapshot' => false,
+                        'configured' => false,
+                        'card' => ServerCard::unconfiguredCard(),
+                        'message' => 'Sunucu bağlantısı yapılandırılmadı.',
+                    ];
+                }
+                $ssh = Ssh::connect(null, null, $u);
+                $card = ServerCard::collect($ssh, $maskIps);
+                return [
+                    'ok' => true,
+                    'has_snapshot' => false,
+                    'configured' => true,
+                    'summary_hash' => ServerCard::computeSummaryHash($card),
+                    'card' => $card,
+                ];
+            }],
+            'POST serverinfo/card/snapshot' => ['perm' => 'serverinfo.view', 'fn' => function (array $u) {
+                $server = Servers::current();
+                if (empty($server['host'])) {
+                    throw new ApiError('Sunucu yapılandırılmadı.', 400);
+                }
+                $ssh = Ssh::connect(null, null, $u);
+                $card = ServerCard::collect($ssh, true);
+                $saved = ServerCard::saveSnapshot($card);
+                Audit::log('serverinfo.snapshot', $u, 'server_cards:' . $saved['id'], ['summary_hash' => $saved['summary_hash']]);
+                return ['ok' => true, 'snapshot' => $saved, 'card' => $card];
+            }],
+            'GET serverinfo/card/history' => ['perm' => 'serverinfo.view', 'fn' => function () use ($q) {
+                $limit = $q()->int('limit', 1, 100, 'Limit', 20);
+                return ['ok' => true, 'items' => ServerCard::listSnapshots($limit)];
+            }],
+            'GET serverinfo/card/diff' => ['perm' => 'serverinfo.view', 'fn' => function () use ($q) {
+                $query = $q();
+                $oldId = $query->int('old_id', 0, PHP_INT_MAX, 'Eski ID', 0);
+                $newId = $query->int('new_id', 0, PHP_INT_MAX, 'Yeni ID', 0);
+
+                $oldSnap = $oldId > 0 ? ServerCard::getSnapshot($oldId) : null;
+                $newSnap = $newId > 0 ? ServerCard::getSnapshot($newId) : null;
+
+                if (!$newSnap) {
+                    $recent = ServerCard::listSnapshots(2);
+                    if (count($recent) < 2) {
+                        return ['ok' => true, 'has_diff' => false, 'message' => 'Farkı karşılaştırmak için en az 2 anlık görüntü gereklidir.'];
+                    }
+                    $newSnap = ServerCard::getSnapshot((int)$recent[0]['id']);
+                    $oldSnap = ServerCard::getSnapshot((int)$recent[1]['id']);
+                }
+                if (!$oldSnap) {
+                    return ['ok' => true, 'has_diff' => false, 'message' => 'Karşılaştırılacak eski anlık görüntü bulunamadı.'];
+                }
+                $oldCard = json_decode($oldSnap['card_json'], true) ?: [];
+                $newCard = json_decode($newSnap['card_json'], true) ?: [];
+                $diff = ServerCard::diff($oldCard, $newCard);
+                return [
+                    'ok' => true,
+                    'has_diff' => true,
+                    'old_id' => (int)$oldSnap['id'],
+                    'old_created_at' => (int)$oldSnap['created_at'],
+                    'new_id' => (int)$newSnap['id'],
+                    'new_created_at' => (int)$newSnap['created_at'],
+                    'diff' => $diff,
+                ];
+            }],
+            'GET serverinfo/card/export' => ['perm' => 'serverinfo.view', 'fn' => function () use ($q) {
+                $query = $q();
+                $id = $query->int('id', 0, PHP_INT_MAX, 'ID', 0);
+                $format = $query->optStr('format', 1, 16) ?: 'json';
+                $format = in_array(strtolower($format), ['json', 'markdown', 'md'], true) ? strtolower($format) : 'json';
+                if ($format === 'md') $format = 'markdown';
+
+                $snap = $id > 0 ? ServerCard::getSnapshot($id) : ServerCard::getLatestSnapshot();
+                if (!$snap) {
+                    throw new ApiError('Dışa aktarılacak sunucu kartı anlık görüntüsü bulunamadı.', 404);
+                }
+                $card = json_decode($snap['card_json'], true) ?: [];
+                $content = ServerCard::export($card, $format);
+                return [
+                    'ok' => true,
+                    'format' => $format,
+                    'content' => $content,
+                    'summary_hash' => $snap['summary_hash'],
+                    'created_at' => (int)$snap['created_at'],
+                ];
+            }],
+
             'POST ops/quest/compile' => ['perm' => 'files.write', 'fn' => fn(array $u) => Operations::questCompile(Ssh::connect(null, null, $u), $in()->str('file', 1, 250, 'Quest dosyası'), $u)],
             'GET ops/quest/list' => ['perm' => 'files.read', 'fn' => fn() => Operations::questList(Ssh::connect())],
             'GET ops/quest/read' => ['perm' => 'files.read', 'fn' => fn(array $u) => Operations::questRead(Ssh::connect(), $q()->str('file', 1, 250, 'Dosya'), $u)],

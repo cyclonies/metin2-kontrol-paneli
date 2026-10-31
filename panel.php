@@ -73,6 +73,7 @@ $e = [Page::class, 'e'];
       <a class="nav__link" href="#diff" data-view-link="diff" data-perm="files.read" data-tip="Dosya Karşılaştırıcı"><i data-i="columns"></i><span>Dosya Diff</span></a>
       <a class="nav__link" href="#protection" data-view-link="protection" data-perm="protection.view" data-tip="Koruma &amp; İzleme"><i data-i="shield"></i><span>Koruma</span><em class="nav__count nav__count--warn" id="protection-nav-count" hidden>!</em></a>
       <a class="nav__link" href="#timeline" data-view-link="timeline" data-perm="timeline.view" data-tip="Zaman Çizelgesi"><i data-i="clock"></i><span>Zaman Çizelgesi</span></a>
+      <a class="nav__link" href="#serverinfo" data-view-link="serverinfo" data-perm="serverinfo.view" data-tip="Sunucu Kimlik Kartı"><i data-i="cpu"></i><span>Sunucu Kimlik Kartı</span></a>
       <div class="nav__label" data-perm="settings.manage">Güvenlik</div>
       <div class="nav__accordion" id="sec-nav-accordion" data-perm="settings.manage">
         <a class="nav__link nav__link--parent" href="#security" data-view-link="security" data-tip="Güvenlik Merkezi" id="sec-nav-toggle">
@@ -1232,6 +1233,113 @@ $e = [Page::class, 'e'];
             <button class="btn btn--secondary btn--sm" id="timeline-next-page">Sonraki</button>
           </div>
         </div>
+      </section>
+
+      <!-- ============ SERVERINFO (Faz 8) ============ -->
+      <section class="view" data-view="serverinfo" aria-labelledby="h-serverinfo">
+        <div class="page-head">
+          <div>
+            <h1 id="h-serverinfo">Sunucu Kimlik Kartı</h1>
+            <p>Donanım, işletim sistemi, çekirdek, paketler, binary bütünlüğü ve port durumunun salt-okunur kimlik kartı.</p>
+          </div>
+          <div class="page-head__actions">
+            <button class="btn btn--secondary" id="serverinfo-diff-btn"><i data-i="git-commit"></i><span>Farkı İncele (Diff)</span></button>
+            <button class="btn btn--secondary" id="serverinfo-export-md-btn"><i data-i="download"></i><span>Markdown İndir</span></button>
+            <button class="btn btn--secondary" id="serverinfo-export-json-btn"><i data-i="download"></i><span>JSON İndir</span></button>
+            <button class="btn btn--primary" id="serverinfo-snapshot-btn"><i data-i="camera"></i><span>Şimdi Oluştur</span></button>
+          </div>
+        </div>
+
+        <!-- Servercard Content -->
+        <div id="serverinfo-container">
+          <div class="card p-3 mb-3">
+            <div class="d-flex justify-content-between align-items-center">
+              <div>
+                <strong>Son Anlık Görüntü: </strong><span id="serverinfo-last-time">Yükleniyor…</span>
+                <span class="muted ms-3">Özet İmzası: <code id="serverinfo-hash">-</code></span>
+              </div>
+              <div class="d-flex align-items-center gap-2">
+                <label class="sm muted"><input type="checkbox" id="serverinfo-mask-toggle" checked> IP'leri Maskele</label>
+                <button class="btn btn--secondary-soft btn--sm" id="serverinfo-refresh-btn"><i data-i="refresh-cw"></i></button>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid grid--2 gap-3 mb-3">
+            <!-- OS & Hardware -->
+            <div class="card p-3">
+              <h3 class="mb-2"><i data-i="server"></i> İşletim Sistemi ve Donanım</h3>
+              <table class="table table--sm">
+                <tbody>
+                  <tr><th style="width:35%">İşletim Sistemi</th><td id="serverinfo-os">-</td></tr>
+                  <tr><th>Kernel / Userland</th><td id="serverinfo-kernel">-</td></tr>
+                  <tr><th>İşlemci (CPU)</th><td id="serverinfo-cpu">-</td></tr>
+                  <tr><th>Bellek (RAM)</th><td id="serverinfo-ram">-</td></tr>
+                  <tr><th>MySQL Sürümü</th><td id="serverinfo-mysql">-</td></tr>
+                  <tr><th>Panel Sürümü</th><td id="serverinfo-panel-ver">-</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <!-- Stats & Counts -->
+            <div class="card p-3">
+              <h3 class="mb-2"><i data-i="hash"></i> Sistem Sayımları & Bütünlük</h3>
+              <table class="table table--sm">
+                <tbody>
+                  <tr><th style="width:40%">Quest Dosyası</th><td id="serverinfo-cnt-quest">0</td></tr>
+                  <tr><th>Locale Dosyası</th><td id="serverinfo-cnt-locale">0</td></tr>
+                  <tr><th>Kurulu Paket Sayısı</th><td id="serverinfo-cnt-pkgs">0</td></tr>
+                  <tr><th>Dinleyen Port Sayısı</th><td id="serverinfo-cnt-ports">0</td></tr>
+                  <tr><th>Oyun Çekirdekleri</th><td id="serverinfo-cnt-cores">0</td></tr>
+                  <tr><th>Ayar Dosyaları (Hash)</th><td id="serverinfo-cnt-configs">0</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Network & Ports -->
+          <div class="grid grid--2 gap-3 mb-3">
+            <div class="card p-3">
+              <h3 class="mb-2"><i data-i="globe"></i> Ağ Arayüzleri</h3>
+              <div id="serverinfo-interfaces-list" class="sm">-</div>
+            </div>
+            <div class="card p-3">
+              <h3 class="mb-2"><i data-i="radio"></i> Dinleyen Portlar</h3>
+              <div style="max-height: 220px; overflow-y: auto;" id="serverinfo-ports-list" class="sm">-</div>
+            </div>
+          </div>
+
+          <!-- Binaries & Configs Integrity -->
+          <div class="card p-3 mb-3">
+            <h3 class="mb-2"><i data-i="shield-check"></i> Oyun Çekirdekleri ve Yapılandırma Bütünlüğü (SHA256)</h3>
+            <div style="max-height: 250px; overflow-y: auto;" id="serverinfo-binaries-list" class="sm">-</div>
+          </div>
+
+          <!-- Packages & Cron -->
+          <div class="grid grid--2 gap-3 mb-3">
+            <div class="card p-3">
+              <h3 class="mb-2"><i data-i="package"></i> Kurulu Paketler</h3>
+              <div style="max-height: 220px; overflow-y: auto;" id="serverinfo-packages-list" class="sm">-</div>
+            </div>
+            <div class="card p-3">
+              <h3 class="mb-2"><i data-i="clock"></i> Crontab Girdileri</h3>
+              <div style="max-height: 220px; overflow-y: auto;" id="serverinfo-cron-list" class="sm">-</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Diff Modal -->
+        <dialog class="modal modal--lg" id="serverinfo-diff-modal">
+          <div class="modal__card">
+            <div class="modal__head">
+              <h2>Anlık Görüntüler Arası Fark (Diff)</h2>
+              <button class="btn btn--icon" id="serverinfo-diff-close" aria-label="Kapat"><i data-i="x"></i></button>
+            </div>
+            <div class="modal__body" id="serverinfo-diff-content">
+              Yükleniyor…
+            </div>
+          </div>
+        </dialog>
       </section>
 
       <!-- ============ USERS ============ -->

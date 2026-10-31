@@ -536,6 +536,18 @@ final class Db
                  VALUES ('disk_health', 'disk_health', 0, 21600, 0, UNIX_TIMESTAMP(), UNIX_TIMESTAMP())
                  ON DUPLICATE KEY UPDATE updated_at = UNIX_TIMESTAMP()",
             ],
+            16 => [
+                "CREATE TABLE IF NOT EXISTS server_cards (
+                    id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                    created_at BIGINT NOT NULL,
+                    card_json MEDIUMTEXT NOT NULL,
+                    summary_hash VARCHAR(64) NOT NULL,
+                    KEY idx_server_cards_created (created_at)
+                ) $o",
+                "INSERT INTO scheduled_tasks (name, handler, active, interval_sec, next_run_at, created_at, updated_at)
+                 VALUES ('server_card_snapshot', 'server_card_snapshot', 0, 86400, 0, UNIX_TIMESTAMP(), UNIX_TIMESTAMP())
+                 ON DUPLICATE KEY UPDATE updated_at = UNIX_TIMESTAMP()",
+            ],
         ];
     }
 

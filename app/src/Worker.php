@@ -169,6 +169,7 @@ final class Worker
             'crash_group_scan' => self::crashGroupScanTask(),
             'resource_sample' => self::resourceSampleTask(),
             'disk_health' => self::diskHealthTask(),
+            'server_card_snapshot' => self::serverCardSnapshotTask(),
             default => throw new \InvalidArgumentException("Bilinmeyen görev işleyicisi: {$handler}"),
         };
     }
@@ -183,7 +184,7 @@ final class Worker
             return ['enabled' => false, 'message' => 'Watchdog devre dışı.'];
         }
 
-        $server = Servers::get();
+        $server = Servers::current();
         if (empty($server['host'])) {
             return ['enabled' => false, 'message' => 'Sunucu bağlantısı henüz yapılandırılmadı.'];
         }
@@ -199,7 +200,7 @@ final class Worker
      */
     public static function serverMetricsTask(): array
     {
-        $server = Servers::get();
+        $server = Servers::current();
         if (empty($server['host'])) {
             return ['ok' => false, 'message' => 'Sunucu yapılandırılmadı.'];
         }
@@ -239,7 +240,7 @@ final class Worker
             return ['enabled' => false, 'message' => 'Zamanlanmış yedekleme devre dışı.'];
         }
 
-        $server = Servers::get();
+        $server = Servers::current();
         if (empty($server['host'])) {
             return ['ok' => false, 'message' => 'Sunucu yapılandırılmadı.'];
         }
@@ -269,7 +270,7 @@ final class Worker
      */
     public static function backupIntegrityCheckTask(): array
     {
-        $server = Servers::get();
+        $server = Servers::current();
         if (empty($server['host'])) {
             return ['ok' => false, 'message' => 'Sunucu yapılandırılmadı.'];
         }
@@ -319,7 +320,7 @@ final class Worker
      */
     public static function logAnalysisTask(): array
     {
-        $server = Servers::get();
+        $server = Servers::current();
         if (empty($server['host'])) {
             return ['ok' => false, 'message' => 'Sunucu yapılandırılmadı.'];
         }
@@ -503,7 +504,7 @@ final class Worker
      */
     public static function protectionAuditTask(): array
     {
-        $server = Servers::get();
+        $server = Servers::current();
         if (empty($server['host'])) {
             return ['ok' => false, 'message' => 'Sunucu yapılandırılmadı.'];
         }
@@ -530,7 +531,7 @@ final class Worker
      */
     public static function resourceSampleTask(): array
     {
-        $server = Servers::get();
+        $server = Servers::current();
         if (empty($server['host'])) {
             return ['ok' => false, 'message' => 'Sunucu yapılandırılmadı.'];
         }
@@ -557,9 +558,34 @@ final class Worker
     /**
      * ZFS, disk kapasitesi ve SMART donanım sağlığı kontrolü görevini yürütür.
      */
+    /**
+     * Günlük pasif sunucu kimlik kartı anlık görüntüsü alır.
+     */
+    public static function serverCardSnapshotTask(): array
+    {
+        $server = Servers::current();
+        if (empty($server['host'])) {
+            return ['ok' => false, 'message' => 'Sunucu yapılandırılmadı.'];
+        }
+
+        $systemActor = ['id' => null, 'username' => 'system:worker', 'role' => 'admin'];
+        try {
+            $ssh = Ssh::connect(null, null, $systemActor);
+            $card = ServerCard::collect($ssh, true);
+            $res = ServerCard::saveSnapshot($card);
+            return [
+                'ok' => true,
+                'id' => $res['id'] ?? null,
+                'summary_hash' => $res['summary_hash'] ?? null,
+            ];
+        } catch (\Throwable $e) {
+            return ['ok' => false, 'error' => self::maskSecrets($e->getMessage())];
+        }
+    }
+
     public static function diskHealthTask(): array
     {
-        $server = Servers::get();
+        $server = Servers::current();
         if (empty($server['host'])) {
             return ['ok' => false, 'message' => 'Sunucu yapılandırılmadı.'];
         }
@@ -583,7 +609,7 @@ final class Worker
      */
     public static function crashGroupScanTask(): array
     {
-        $server = Servers::get();
+        $server = Servers::current();
         if (empty($server['host'])) {
             return ['ok' => false, 'message' => 'Sunucu yapılandırılmadı.'];
         }
