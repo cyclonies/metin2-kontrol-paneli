@@ -708,6 +708,36 @@ $e = [Page::class, 'e'];
             </table>
           </div>
         </div>
+
+        <div class="card card--flush mt-3" id="perf-trends-card">
+          <div class="card__head">
+            <div>
+              <h2>24 Saatlik Bellek Eğilimi &amp; Sızıntı Analizi</h2>
+              <p class="muted sm">Her çekirdeğin kesintisiz çalışma segmentindeki doğrusal RSS artış hızı ve güncelleme öncesi/sonrası bellek farkı.</p>
+            </div>
+            <div>
+              <button class="btn btn--secondary btn--sm" id="btn-sample-now"><i data-i="activity"></i><span>Şimdi Örnekle</span></button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th>Çekirdek</th>
+                  <th>Mevcut RSS</th>
+                  <th>Büyüme Hızı (Eğim)</th>
+                  <th>Toplam Artış</th>
+                  <th>Yeniden Başlatma</th>
+                  <th>Son Sürüm Farkı</th>
+                  <th>Sızıntı Durumu</th>
+                </tr>
+              </thead>
+              <tbody id="perf-trends-body">
+                <tr><td colspan="7" class="muted ta-c">Eğilim analizi yükleniyor…</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
       </section>
 
       <!-- ============ DIFF ============ -->

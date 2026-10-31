@@ -4668,6 +4668,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           </div>
         `;
 
+        this.loadTrends();
         if (!cores.length) {
           body.innerHTML = '<tr><td colspan="6" class="muted ta-c">Yapılandırılmış çekirdek bulunamadı.</td></tr>';
           return;
@@ -5228,6 +5229,14 @@ async loadCrashes() {
       if (this._bound) return;
       this._bound = true;
       $('#btn-refresh-perf')?.addEventListener('click', () => this.load());
+      $('#btn-sample-now')?.addEventListener('click', async () => {
+        try {
+          toast('Kaynak örneklemesi alınıyor…', { type: 'info' });
+          const res = await Api.post('ops/resources/sample-now');
+          toast(`${res.sampled_cores || 0} çekirdek örneklendi.`, { type: 'success' });
+          await this.loadTrends();
+        } catch (e) { fail(e); }
+      });
     },
 
     async load() {

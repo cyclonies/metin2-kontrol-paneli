@@ -167,6 +167,7 @@ final class Worker
             'report_generation' => self::reportGenerationTask(),
             'protection_audit' => self::protectionAuditTask(),
             'crash_group_scan' => self::crashGroupScanTask(),
+            'resource_sample' => self::resourceSampleTask(),
             default => throw new \InvalidArgumentException("Bilinmeyen görev işleyicisi: {$handler}"),
         };
     }
@@ -517,6 +518,35 @@ final class Worker
             return [
                 'ok' => true,
                 'findings_count' => count($p['findings'] ?? []) + count($l['findings'] ?? []) + count($s['findings'] ?? []),
+            ];
+        } catch (\Throwable $e) {
+            return ['ok' => false, 'error' => self::maskSecrets($e->getMessage())];
+        }
+    }
+
+    /**
+     * Süreç kaynak örneklemesi ve bellek sızıntısı tespiti görevini yürütür.
+     */
+    public static function resourceSampleTask(): array
+    {
+        $server = Servers::get();
+        if (empty($server['host'])) {
+            return ['ok' => false, 'message' => 'Sunucu yapılandırılmadı.'];
+        }
+
+        $systemActor = ['id' => null, 'username' => 'system:worker', 'role' => 'admin'];
+        try {
+            $ssh = Ssh::connect(null, null, $systemActor);
+            $sampled = ResourceMonitor::sampleProcesses($ssh);
+            $cleaned = ResourceMonitor::cleanupSamples();
+            $trends = ResourceMonitor::getTrends(86400);
+            $alerted = ResourceMonitor::checkAndAlertLeaks($trends);
+
+            return [
+                'ok' => true,
+                'sampled_cores' => count($sampled),
+                'cleaned_rows' => $cleaned,
+                'alerted_cores' => $alerted,
             ];
         } catch (\Throwable $e) {
             return ['ok' => false, 'error' => self::maskSecrets($e->getMessage())];

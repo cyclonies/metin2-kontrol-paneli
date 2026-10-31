@@ -858,6 +858,22 @@ final class Api
                 $ssh = Ssh::connect(null, null, $u);
                 return Operations::scanAndGroupCrashes($ssh);
             }],
+            'GET ops/resources/trends' => ['perm' => 'dashboard', 'fn' => function () use ($q) {
+                $win = $q()->int('window', 3600, 7 * 86400, 'Zaman penceresi', 86400);
+                return ['trends' => ResourceMonitor::getTrends($win)];
+            }],
+            'POST ops/resources/sample-now' => ['perm' => 'server.control', 'fn' => function (array $u) {
+                $ssh = Ssh::connect(null, null, $u);
+                $sampled = ResourceMonitor::sampleProcesses($ssh);
+                $cleaned = ResourceMonitor::cleanupSamples();
+                $trends = ResourceMonitor::getTrends(86400);
+                $alerted = ResourceMonitor::checkAndAlertLeaks($trends);
+                return [
+                    'sampled_cores' => count($sampled),
+                    'cleaned_rows' => $cleaned,
+                    'alerted_cores' => $alerted,
+                ];
+            }],
             'GET timeline' => ['perm' => 'timeline.view', 'fn' => function () use ($q) {
                 $query = $q();
                 $filters = [

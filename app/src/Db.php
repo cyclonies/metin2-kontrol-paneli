@@ -515,6 +515,22 @@ final class Db
                     KEY idx_timeline_notes_created (created_at)
                 ) $o",
             ],
+            14 => [
+                "CREATE TABLE IF NOT EXISTS process_samples (
+                    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                    core VARCHAR(64) NOT NULL,
+                    recorded_at BIGINT NOT NULL,
+                    rss_kb INT UNSIGNED NOT NULL,
+                    vsz_kb INT UNSIGNED NOT NULL DEFAULT 0,
+                    cpu_pct FLOAT NOT NULL DEFAULT 0,
+                    etime_sec INT UNSIGNED NOT NULL DEFAULT 0,
+                    KEY idx_proc_samples_core_time (core, recorded_at),
+                    KEY idx_proc_samples_time (recorded_at)
+                ) $o",
+                "INSERT INTO scheduled_tasks (name, handler, active, interval_sec, next_run_at, created_at, updated_at)
+                 VALUES ('resource_sample', 'resource_sample', 0, 300, 0, UNIX_TIMESTAMP(), UNIX_TIMESTAMP())
+                 ON DUPLICATE KEY UPDATE updated_at = UNIX_TIMESTAMP()",
+            ],
         ];
     }
 

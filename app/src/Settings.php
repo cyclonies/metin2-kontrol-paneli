@@ -49,6 +49,9 @@ final class Settings
         'update_last_successful_check_at' => '',
         'backup_recovery_public_key' => '',
         'crash_repeat_threshold' => 3,
+        'process_sample_retention_days' => 7,
+        'leak_slope_threshold_mb_per_hour' => 50,
+        'leak_min_samples' => 6,
     ];
 
     private const ENCRYPTED = [
