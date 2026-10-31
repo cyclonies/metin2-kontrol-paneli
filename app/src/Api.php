@@ -415,6 +415,18 @@ final class Api
             'GET control/job' => ['perm' => 'server.control', 'fn' => function () use ($q) {
                 return ['output' => Control::jobLog(Ssh::connect(), $q()->str('job', 1, 64, 'İş'))];
             }],
+            'GET control/preflight' => ['perm' => 'server.control', 'fn' => function (array $u) use ($q) {
+                if (!Settings::get('preflight_enabled', true)) {
+                    return ['enabled' => false, 'ok' => true, 'has_issues' => false, 'errors' => [], 'warnings' => []];
+                }
+                $target = $q()->optStr('target', 1, 100) ?: 'all';
+                $server = Servers::get();
+                if (empty($server['host'])) {
+                    return ['enabled' => true, 'has_server' => false, 'ok' => true, 'has_issues' => false, 'errors' => [], 'warnings' => []];
+                }
+                $ssh = Ssh::connect(null, null, $u);
+                return Preflight::check($ssh, $target);
+            }],
 
             /* ---------------- files ---------------- */
             'GET files/list' => ['perm' => 'files.read', 'fn' => fn(array $u) => (new Files(Ssh::connect(), $u))->list((string) Request::query('path', ''))],

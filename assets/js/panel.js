@@ -1139,7 +1139,47 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
-  async function serverAction(kind, preselectedChannels = null) {
+    async function runPreflightModal(target) {
+    try {
+      const q = target ? ('?target=' + encodeURIComponent(target)) : '';
+      const res = await Api.get('control/preflight' + q);
+      if (!res.has_issues || !res.enabled) {
+        return true; // No issues or disabled, proceed immediately
+      }
+
+      const errors = res.errors || [];
+      const warnings = res.warnings || [];
+
+      let itemsHtml = '';
+      errors.forEach(e => {
+        itemsHtml += `<div class="result result--danger mb-2"><strong>Hata:</strong> ${esc(e.message)}</div>`;
+      });
+      warnings.forEach(w => {
+        itemsHtml += `<div class="result result--warn mb-2"><strong>Uyarı:</strong> ${esc(w.message)}</div>`;
+      });
+
+      const messageHtml = `
+        <p class="mb-2">Sunucu başlatılmadan önce yapılan kontrollerde aşağıdaki uyarı ve durumlar tespit edildi:</p>
+        <div style="max-height:260px; overflow-y:auto;">${itemsHtml}</div>
+        <p class="mt-2 text-sm muted">"Yine de Başlat" seçeneği ile bu uyarıları göz ardı ederek başlatma işlemini sürdürebilirsiniz.</p>
+      `;
+
+      const proceed = await dialog({
+        title: 'Başlatma Öncesi Kontrol (Preflight)',
+        confirmText: 'Yine de Başlat',
+        tone: errors.length > 0 ? 'danger' : 'primary',
+        iconName: 'alert',
+        message: messageHtml,
+      });
+
+      return !!proceed;
+    } catch (e) {
+      // Preflight API error should never block server start
+      return true;
+    }
+  }
+
+async function serverAction(kind, preselectedChannels = null) {
     let chosenChannels = preselectedChannels;
     if (!chosenChannels) {
       if (kind === 'start') {
@@ -1170,7 +1210,11 @@ document.addEventListener('DOMContentLoaded', async () => {
       });
       if (!ok) return;
     }
-    Status.acting = true;
+        if (kind === 'start' || kind === 'restart') {
+      const preflightOk = await runPreflightModal(chosenChannels || 'all');
+      if (!preflightOk) return;
+    }
+Status.acting = true;
     renderServerChrome();
     try {
       let r;

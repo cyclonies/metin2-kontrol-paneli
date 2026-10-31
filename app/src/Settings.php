@@ -54,6 +54,7 @@ final class Settings
         'leak_min_samples' => 6,
         'disk_warn_pct' => 80,
         'disk_crit_pct' => 90,
+        'preflight_enabled' => true,
     ];
 
     private const ENCRYPTED = [
