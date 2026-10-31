@@ -119,6 +119,8 @@ function hydrateIcons(root = document) {
     el.replaceWith(t.content.firstChild);
   });
 }
+window.hydrateIcons = hydrateIcons;
+window.icons = hydrateIcons;
 
 /* ---------- Theme: 'light' | 'dark' | 'system' ---------- */
 const Theme = {

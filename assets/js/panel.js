@@ -5772,7 +5772,7 @@ async loadCrashes() {
         const d = res.diff;
         if (!d.has_changes) {
           body.innerHTML = '<div class="alert alert--success mb-0"><i data-i="check-circle"></i> İki anlık görüntü arasında hiçbir fark tespit edilmedi; sistem bütünlüğü tam.</div>';
-          icons();
+          hydrateIcons(body);
           return;
         }
 
@@ -5814,7 +5814,7 @@ async loadCrashes() {
         }
 
         body.innerHTML = html;
-        icons();
+        hydrateIcons(body);
       } catch (err) {
         body.innerHTML = '<div class="text-danger p-3">Hata: ' + esc(err.message) + '</div>';
       }
@@ -5950,7 +5950,7 @@ async loadCrashes() {
         }
       }
 
-      icons();
+      hydrateIcons(document.getElementById('sec-tab-serverinfo') || document);
     }
   };
 

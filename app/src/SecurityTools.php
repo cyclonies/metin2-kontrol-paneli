@@ -150,7 +150,7 @@ final class SecurityTools
             'config' => ['/usr/local/etc/logcheck/logcheck.conf', '/usr/local/etc/logcheck/logcheck.logfiles']],
         'arpwatch' => ['name' => 'arpwatch', 'cat' => 'monitor', 'kind' => 'pkg', 'origin' => 'net-mgmt/arpwatch', 'service' => 'arpwatch',
             'desc' => 'Ağdaki MAC / IP değişikliklerini izler (ARP sahteciliği tespiti).', 'docs' => 'https://ee.lbl.gov/'],
-        'auditd' => ['name' => 'auditd (güvenlik olay kaydı)', 'cat' => 'monitor', 'kind' => 'base', 'origin' => null, 'service' => 'auditd',
+        'auditd' => ['name' => 'Audit Log', 'cat' => 'monitor', 'kind' => 'base', 'origin' => null, 'service' => 'auditd',
             'desc' => 'FreeBSD’nin yerleşik güvenlik denetim kaydı: giriş, yetki ve dosya olaylarını kaydeder.', 'docs' => 'https://docs.freebsd.org/en/books/handbook/audit/',
             'cmds' => [['Son girişler', 'praudit -l /var/audit/current 2>/dev/null | tail -n 30']]],
     ];
