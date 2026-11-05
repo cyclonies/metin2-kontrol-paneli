@@ -628,13 +628,31 @@ final class Control
         ];
     }
 
-    public static function quick(Ssh $ssh, string $id, array $actor): array
+    public static function quick(Ssh $ssh, string $id, array $actor, bool $force = false): array
     {
         $p = Servers::profile($ssh->server);
         $q = [Ssh::class, 'q'];
         $root = Profile::get('root', $p);
         $questDir = Profile::get('quest', $p);
         $backupDir = Profile::get('backup', $p);
+
+        if ($id === 'pkg_install' && !$force) {
+            $checkCmd = 'pkg info cryptopp ccache gmake devil lzo2 python27 makedepend binutils 2>/dev/null';
+            $checkOut = trim($ssh->run($checkCmd, 10)['out'] ?? '');
+            $installed = [];
+            foreach (['cryptopp', 'ccache', 'gmake', 'devil', 'lzo2', 'python27', 'makedepend', 'binutils'] as $pkg) {
+                if (stripos($checkOut, $pkg) !== false) {
+                    $installed[] = $pkg;
+                }
+            }
+            if (count($installed) >= 3) {
+                return [
+                    'already_installed' => true,
+                    'installed_packages' => $installed,
+                    'message' => 'Gerekli derleme ve sistem paketleri (' . implode(', ', $installed) . ' vb.) sunucunuzda zaten kurulu durumda. Tekrar kurmanıza gerek yoktur.',
+                ];
+            }
+        }
 
         $result = match ($id) {
             'quest' => ['output' => self::foreground($ssh, 'if [ -f /usr/home/admin.sh ]; then cd /usr/home && sh admin.sh 4; elif [ -f ' . $q($root . '/main/admin_panel.py') . ' ]; then cd ' . $q($root . '/main') . ' && python3 admin_panel.py 777; elif [ -f ' . $q($questDir . '/make.sh') . ' ]; then cd ' . $q($questDir) . ' && sh make.sh; elif [ -f ' . $q($questDir . '/pre_qc.py') . ' ]; then cd ' . $q($questDir) . ' && python3 pre_qc.py -ac; else cd ' . $q($questDir) . ' && if [ -r quest_list ]; then rm -rf object && mkdir object && while read l; do [ -n "$l" ] && ./qc "$l"; done < quest_list; fi; fi', 300)],

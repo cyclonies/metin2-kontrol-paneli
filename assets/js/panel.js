@@ -1319,6 +1319,22 @@ Status.acting = true;
       btn.classList.add('is-busy');
       try {
         const r = id === 'clear' ? await Api.post('control', { action: 'clear' }) : await Api.post('control/quick', { id });
+        if (r.already_installed) {
+          const force = await dialog({
+            title: 'Paketler Zaten Kurulu',
+            message: `${esc(r.message)}<br><br><span class="muted sm">Gerekli tüm paketler sunucunuzda kurulu olduğu için tekrar kurulum yapılması önerilmez. Yine de zorla yeniden kurmak ister misiniz?</span>`,
+            iconName: 'package',
+            tone: 'primary',
+            confirmText: 'Yine de Kur',
+            cancelText: 'Vazgeç (Önerilen)',
+          });
+          if (force) {
+            btn.classList.add('is-busy');
+            const rForce = await Api.post('control/quick', { id, force: true });
+            if (rForce.job) toastAction('Paket kurulumu arka planda başlatıldı.', { title: q.title, type: 'success', action: 'Çıktıyı gör', onAction: () => showOutput(q.title, '', { job: rForce.job }) });
+          }
+          return;
+        }
         if (r.output !== undefined) showOutput(q.title, r.output, { sub: q.cmd(SERVER.tokens) });
         if (r.job) toastAction('İşlem arka planda sürüyor.', { title: q.title, type: 'success', action: 'Çıktıyı gör', onAction: () => showOutput(q.title, '', { job: r.job }) });
         Activity.load();

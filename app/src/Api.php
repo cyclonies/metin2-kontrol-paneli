@@ -410,7 +410,7 @@ final class Api
                 return Control::serviceCard(Ssh::connect(null, null, $u), $q()->str('name', 1, 128, 'Servis'));
             }],
             'POST control/quick' => ['perm' => 'server.control', 'fn' => function (array $u) use ($in) {
-                return Control::quick(Ssh::connect(null, null, $u), $in()->enum('id', Control::QUICK_ACTIONS, 'İşlem'), $u);
+                return Control::quick(Ssh::connect(null, null, $u), $in()->enum('id', Control::QUICK_ACTIONS, 'İşlem'), $u, $in()->bool('force'));
             }],
             'GET control/job' => ['perm' => 'server.control', 'fn' => function () use ($q) {
                 return ['output' => Control::jobLog(Ssh::connect(), $q()->str('job', 1, 64, 'İş'))];
