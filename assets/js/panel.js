@@ -4777,11 +4777,47 @@ Status.acting = true;
         title: `AI Teşhisi — ${coreName} Syserr`,
         body: `<div class="p-2"><p class="muted sm">Syserr log içeriği inceleniyor…</p><div id="syserr-ai-res" class="result result--info mt-2">Yapay zeka analiz ediyor…</div></div>`,
         ok: 'Kapat',
+        wide: 'xl',
       });
       try {
         const r = await Api.post('ops/crashes/ai', { type: 'syserr', log: logText, extra: { core: coreName } });
         const resBox = $('#syserr-ai-res');
-        if (resBox) resBox.innerHTML = `<strong>Olası Neden:</strong><p>${esc(r.ai.cause || r.ai.explanation || 'Analiz tamamlandı.')}</p><strong>Önerilen Çözüm:</strong><p>${esc(r.ai.solution || r.ai.suggestion || '')}</p>`;
+        if (resBox) {
+          const unesc = s => (s == null ? '' : String(s))
+            .replace(/&#039;/g, "'")
+            .replace(/&#39;/g, "'")
+            .replace(/&quot;/g, '"')
+            .replace(/&lt;/g, '<')
+            .replace(/&gt;/g, '>')
+            .replace(/&amp;/g, '&');
+          resBox.className = "mt-3";
+          resBox.innerHTML = `
+            <div class="ai-diag-card">
+              <div class="ai-diag-section">
+                <div class="ai-diag-section__title">
+                  ${icon('alert-circle')} <span>Hata Özeti</span>
+                  ${r.ai.confidence ? `<span class="badge badge--info ml-auto">Güven: ${esc(unesc(r.ai.confidence))}</span>` : ''}
+                </div>
+                <div class="ai-diag-section__body">${esc(unesc(r.ai.summary || ''))}</div>
+                ${r.ai.file_hint ? `<div class="mt-2 sm"><strong>Kaynak / Dosya:</strong> <code style="padding:2px 8px;border-radius:4px;background:var(--surface-3);font-family:var(--mono);">${esc(unesc(r.ai.file_hint))}</code></div>` : ''}
+              </div>
+              <div class="ai-diag-section ai-diag-section--cause">
+                <div class="ai-diag-section__title">
+                  ${icon('activity')} <span>Kök Neden</span>
+                </div>
+                <div class="ai-diag-section__body">${esc(unesc(r.ai.cause || r.ai.explanation || 'Analiz tamamlandı.'))}</div>
+              </div>
+              <div class="ai-diag-section ai-diag-section--solution">
+                <div class="ai-diag-section__title">
+                  ${icon('check-circle')} <span>Önerilen Çözüm & Adımlar</span>
+                </div>
+                <div class="ai-diag-section__body">${esc(unesc(r.ai.solution || r.ai.suggestion || ''))}</div>
+                ${r.ai.prevention ? `<div class="mt-3 pt-2" style="border-top:1px dashed var(--border);"><small class="muted"><strong>Önlem:</strong> ${esc(unesc(r.ai.prevention))}</small></div>` : ''}
+              </div>
+            </div>
+          `;
+          hydrateIcons();
+        }
       } catch (e) {
         const resBox = $('#syserr-ai-res');
         if (resBox) resBox.innerHTML = `<span class="text-danger">AI Hatası: ${esc(e.message)}</span>`;
@@ -4800,6 +4836,8 @@ Status.acting = true;
       if (!ok) return;
       try {
         const r = await Api.post('ops/syserr/clear-all');
+        const navCount = $('#syserr-nav-count');
+        if (navCount) { navCount.hidden = true; navCount.textContent = '0'; }
         toast(`${r.cleared_count || 'Tüm'} log dosyası temizlendi.`, { type: 'success' });
         await this.loadRadar();
       } catch (e) { fail(e); }

@@ -1424,7 +1424,9 @@ $e = [Page::class, 'e'];
                 <div class="input-wrap"><input class="input" id="acc-pw-new" name="new_password" type="password" autocomplete="new-password"><button type="button" class="icon-btn icon-btn--sm input-wrap__btn" data-toggle-pass="acc-pw-new" aria-label="Şifreyi göster"><i data-i="eye"></i></button></div>
                 <div class="meter-pw" id="acc-pw-meter"><span></span><span></span><span></span><span></span></div>
                 <p class="field__error" hidden></p></div>
-              <div class="field col-3"><label class="label" for="acc-pw-new2">Yeni şifre (tekrar)</label><input class="input" id="acc-pw-new2" name="new_password_confirm" type="password" autocomplete="new-password"><p class="field__error" hidden></p></div>
+              <div class="field col-3"><label class="label" for="acc-pw-new2">Yeni şifre (tekrar)</label>
+                <div class="input-wrap"><input class="input" id="acc-pw-new2" name="new_password_confirm" type="password" autocomplete="new-password"><button type="button" class="icon-btn icon-btn--sm input-wrap__btn" data-toggle-pass="acc-pw-new2" aria-label="Şifreyi göster"><i data-i="eye"></i></button></div>
+                <p class="field__error" hidden></p></div>
             </div>
             <div class="card__foot"><button class="btn btn--primary" type="submit"><i data-i="lock"></i>Şifreyi değiştir</button></div>
           </form>
@@ -2676,7 +2678,14 @@ $e = [Page::class, 'e'];
           </div>
           <span class="hint" id="um-pass-hint">Kullanıcı ilk girişte şifresini değiştirmek zorunda olur.</span>
         </div>
-        <div class="field col-6" id="um-pass-field" hidden><label class="label" for="um-pass">Şifre</label><input class="input" id="um-pass" name="password" type="password" autocomplete="new-password"><p class="field__error" hidden></p></div>
+        <div class="field col-6" id="um-pass-field" hidden>
+          <label class="label" for="um-pass">Şifre</label>
+          <div class="input-wrap">
+            <input class="input" id="um-pass" name="password" type="password" autocomplete="new-password">
+            <button type="button" class="icon-btn icon-btn--sm input-wrap__btn" data-toggle-pass="um-pass" aria-label="Şifreyi göster"><i data-i="eye"></i></button>
+          </div>
+          <p class="field__error" hidden></p>
+        </div>
         <label class="checkbox col-6" id="um-active-wrap" hidden><input type="checkbox" class="check" id="um-active" checked><span>Hesap etkin (kapalıysa giriş yapamaz, açık oturumları kapanır)</span></label>
       </div>
     </div>

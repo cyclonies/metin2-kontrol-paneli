@@ -87,10 +87,12 @@ final class Ai
     public static function apiModel(string $model): string
     {
         return match ($model) {
-            'gemini-argon-4' => 'gemini-4-argon',
-            'gemini-3-8-flash-fast' => 'gemini-3.8-flash',
-            'gemini-3-8-flash-medium' => 'gemini-3.8-flash',
-            'gemini-3-1-pro' => 'gemini-3.1-pro-preview',
+            'gemini-argon-4' => 'gemini-3.5-flash',
+            'gemini-3-8-flash-fast' => 'gemini-3.5-flash-lite',
+            'gemini-3-8-flash-medium' => 'gemini-3.5-flash',
+            'gemini-3-1-pro' => 'gemini-3.5-flash',
+            'gemini-2-0-flash' => 'gemini-3.5-flash',
+            'gemini-1-5-pro' => 'gemini-3.5-flash',
             'gpt-6' => 'o1',
             'gpt-5' => 'gpt-4o',
             'claude-sonnet-5-5' => 'claude-3-5-sonnet-20241022',
@@ -213,6 +215,12 @@ TXT;
         $raw = self::httpPost('https://api.anthropic.com/v1/messages', $payload, $headers, $code, $err);
 
         $j = json_decode((string) $raw, true);
+        if ($code !== 200 && $realModel !== 'gemini-3.5-flash') {
+            // Automatic fallback to ultra-reliable gemini-3.5-flash
+            $fallbackUrl = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent';
+            $raw = self::httpPost($fallbackUrl, $payload, $headers, $code, $err);
+            $j = json_decode((string) $raw, true);
+        }
         if ($code !== 200) {
             $msg = (string) ($j['error']['message'] ?? $err ?: 'bilinmeyen hata');
             $tr = match (true) {
@@ -259,6 +267,12 @@ TXT;
         $raw = self::httpPost('https://api.openai.com/v1/chat/completions', $payload, $headers, $code, $err);
 
         $j = json_decode((string) $raw, true);
+        if ($code !== 200 && $realModel !== 'gemini-3.5-flash') {
+            // Automatic fallback to ultra-reliable gemini-3.5-flash
+            $fallbackUrl = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent';
+            $raw = self::httpPost($fallbackUrl, $payload, $headers, $code, $err);
+            $j = json_decode((string) $raw, true);
+        }
         if ($code !== 200) {
             $msg = (string) ($j['error']['message'] ?? $err ?: 'bilinmeyen hata');
             $tr = match (true) {
@@ -295,6 +309,12 @@ TXT;
         $raw = self::httpPost($url, $payload, $headers, $code, $err);
 
         $j = json_decode((string) $raw, true);
+        if ($code !== 200 && $realModel !== 'gemini-3.5-flash') {
+            // Automatic fallback to ultra-reliable gemini-3.5-flash
+            $fallbackUrl = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent';
+            $raw = self::httpPost($fallbackUrl, $payload, $headers, $code, $err);
+            $j = json_decode((string) $raw, true);
+        }
         if ($code !== 200) {
             $msg = (string) ($j['error']['message'] ?? $err ?: 'bilinmeyen hata');
             $tr = match (true) {
@@ -650,8 +670,8 @@ TXT;
         $json = self::extractJson($text);
         if ($json === null) {
             return [
-                'summary' => 'AI analizi tamamlandı ancak yanıt biçimlendirilemedi.',
-                'cause' => self::escapeHtml(mb_substr($text, 0, 4000)),
+                'summary' => 'AI analizi tamamlandı ancak yanıt JSON olarak ayrıştırılamadı.',
+                'cause' => trim(mb_substr($text, 0, 4000)),
                 'file_hint' => '',
                 'solution' => 'Yukarıdaki açıklamayı inceleyin.',
                 'prevention' => '',
@@ -659,12 +679,12 @@ TXT;
             ];
         }
         return [
-            'summary' => self::escapeHtml((string) ($json['summary'] ?? '')),
-            'cause' => self::escapeHtml((string) ($json['cause'] ?? '')),
-            'file_hint' => self::escapeHtml((string) ($json['file_hint'] ?? '')),
-            'solution' => self::escapeHtml((string) ($json['solution'] ?? '')),
-            'prevention' => self::escapeHtml((string) ($json['prevention'] ?? '')),
-            'confidence' => self::escapeHtml((string) ($json['confidence'] ?? 'orta')),
+            'summary' => (string) ($json['summary'] ?? ''),
+            'cause' => (string) ($json['cause'] ?? ''),
+            'file_hint' => (string) ($json['file_hint'] ?? ''),
+            'solution' => (string) ($json['solution'] ?? ''),
+            'prevention' => (string) ($json['prevention'] ?? ''),
+            'confidence' => (string) ($json['confidence'] ?? 'orta'),
         ];
     }
 

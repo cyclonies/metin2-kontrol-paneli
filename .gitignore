@@ -1,3 +1,7 @@
+# Temporary & local scripts
+run_ssh.php
+upload_file.php
+
 # Environment & Local Configuration
 .env
 .env.local

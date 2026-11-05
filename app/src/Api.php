@@ -529,7 +529,8 @@ final class Api
             }],
             'POST logs/diagnose' => ['perm' => 'logs.read', 'fn' => function () use ($in) {
                 $i = $in();
-                $rawLog = $i->str('log', 1, 50000, 'Log metni');
+                $rawLog = $i->any('log', 100000, 'Log metni');
+                $rawLog = mb_convert_encoding($rawLog, 'UTF-8', 'UTF-8');
                 $ctx = $i->raw('context', []);
                 return ['diagnosis' => Ai::diagnoseLog($rawLog, is_array($ctx) ? $ctx : [])];
             }],
@@ -851,7 +852,9 @@ final class Api
             }],
             'POST ops/crashes/ai' => ['perm' => 'logs.read', 'fn' => function (array $u) use ($in) {
                 $i = $in();
-                return ['ai' => Ai::analyzeError($i->str('type', 1, 50, 'Hata türü'), $i->str('log', 1, 50000, 'Log içeriği'), $i->raw('extra', []))];
+                $log = $i->any('log', 100000, 'Log içeriği');
+                $log = mb_convert_encoding($log, 'UTF-8', 'UTF-8');
+                return ['ai' => Ai::analyzeError($i->str('type', 1, 50, 'Hata türü'), $log, $i->raw('extra', []))];
             }],
             'POST ops/crash/diagnose' => ['perm' => 'logs.read', 'fn' => function (array $u) use ($in) {
                 $ssh = Ssh::connect(null, null, $u);

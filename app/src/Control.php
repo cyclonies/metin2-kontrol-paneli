@@ -63,6 +63,7 @@ final class Control
             'clear' => ['output' => self::foreground($ssh, Profile::get('clear', $p), 120)],
             default => throw ApiError::validation('action', 'Geçersiz işlem.'),
         };
+        Status::invalidate();
         Audit::log('server.' . $action . (!empty($channels) && $channels !== 'all' ? " (CH: $channels)" : ''), $actor, $p['root']);
         return $result;
     }
@@ -73,13 +74,19 @@ final class Control
     public static function coreStopCommand(array $core): string
     {
         $dir = Ssh::q($core['path']);
-        $coreBin = $core['bin'];
-        $coreName = $core['name'];
-        return "if [ -f $dir/pid ]; then kill -INT \"\$(cat $dir/pid)\"; "
-            . "elif pgrep -f " . Ssh::q($coreBin) . " >/dev/null 2>&1; then pkill -INT -f " . Ssh::q($coreBin) . "; "
-            . "elif pgrep -f " . Ssh::q($coreName) . " >/dev/null 2>&1; then pkill -INT -f " . Ssh::q($coreName) . "; "
-            . ($core['port'] ? "elif sockstat -46l -P tcp -p {$core['port']} | awk 'NR==2{print \$3}' | grep -E '^[0-9]+$' >/dev/null; then kill -INT \"\$(sockstat -46l -P tcp -p {$core['port']} | awk 'NR==2{print \$3}')\"; " : "")
-            . "else echo 'Süreç zaten durmuş'; fi";
+        $port = !empty($core['port']) ? (int) $core['port'] : 0;
+        return "for p in \$(fstat $dir 2>/dev/null | awk '\$2==\"vrunner\" {print \$3}'); do kill -9 \$p 2>/dev/null || true; done; "
+            . "if [ -f $dir/pid ]; then "
+            . "corepid=\$(cat $dir/pid 2>/dev/null); "
+            . "if [ -n \"\$corepid\" ]; then "
+            . "ppid=\$(ps -o ppid= -p \$corepid 2>/dev/null | tr -d ' '); "
+            . "if [ -n \"\$ppid\" ] && [ \"\$ppid\" -gt 1 ] 2>/dev/null; then kill -9 \$ppid 2>/dev/null || true; fi; "
+            . "kill -TERM \"\$corepid\" 2>/dev/null || kill -9 \"\$corepid\" 2>/dev/null; "
+            . "fi; rm -f $dir/pid; "
+            . "fi; "
+            . "for p in \$(fstat $dir 2>/dev/null | awk 'NR>1 {print \$3}'); do kill -9 \$p 2>/dev/null || true; done; "
+            . ($port ? "for p in \$(sockstat -46l -P tcp -p $port 2>/dev/null | awk 'NR>1 {print \$3}'); do kill -9 \$p 2>/dev/null || true; done; " : "")
+            . "echo 'STOPPED'";
     }
 
     /**
@@ -198,20 +205,21 @@ final class Control
             $pidRes = $ssh->run("if [ -f $dir/pid ]; then cat $dir/pid; elif pgrep -f " . Ssh::q($coreBin) . " >/dev/null 2>&1; then pgrep -f " . Ssh::q($coreBin) . " | head -n 1; fi", 5);
             $pid = trim($pidRes['out'] ?? '');
 
-            // 1. Send SIGINT (strictly SIGINT, never kill -9 or rm)
+            // 1. Send stop command (kills vrunner first to prevent respawn, then stops core)
             $stopCmd = self::coreStopCommand($c);
             $ssh->run($stopCmd, 10);
 
             // Record manual stop in DB to prevent watchdog auto-restart
             self::recordManualStop($c['name'], (int) ($actor['id'] ?? 0), 1800);
 
-            // 2. Wait up to timeoutSec for PID and port listening to terminate
+            // 2. Wait up to timeoutSec for PID, processes in dir and port listening to terminate
             $stopped = false;
             $checkInterval = 1;
-            while ((time() - $startTs) < $timeoutSec) {
-                $checkCmd = "if [ -f $dir/pid ] && kill -0 \$(cat $dir/pid) 2>/dev/null; then echo 'ALIVE'; "
-                    . "elif pgrep -f " . Ssh::q($coreBin) . " >/dev/null 2>&1; then echo 'ALIVE'; "
-                    . ($c['port'] ? "elif sockstat -46l -P tcp -p {$c['port']} 2>/dev/null | awk 'NR==2{print \$3}' | grep -E '^[0-9]+$' >/dev/null; then echo 'ALIVE'; " : "")
+            $coreStartTs = time();
+            while ((time() - $coreStartTs) < $timeoutSec) {
+                $checkCmd = "if [ -f $dir/pid ] && kill -0 \$(cat $dir/pid 2>/dev/null) 2>/dev/null; then echo 'ALIVE'; "
+                    . ($c['port'] ? "elif sockstat -46l -P tcp -p {$c['port']} 2>/dev/null | grep -E ':[0-9]+' >/dev/null; then echo 'ALIVE'; " : "")
+                    . "elif [ -n \"\$(fstat $dir 2>/dev/null | awk 'NR>1 {print \$3}')\" ]; then echo 'ALIVE'; "
                     . "else echo 'STOPPED'; fi";
                 $checkRes = $ssh->run($checkCmd, 5);
                 if (trim($checkRes['out'] ?? '') === 'STOPPED') {
@@ -221,14 +229,15 @@ final class Control
                 sleep($checkInterval);
             }
 
-            $elapsed = time() - $startTs;
+            $elapsed = time() - $coreStartTs;
 
             if (!$stopped) {
                 if ($force) {
-                    $termCmd = "if [ -f $dir/pid ]; then kill -TERM \"\$(cat $dir/pid)\"; "
-                        . "elif pgrep -f " . Ssh::q($coreBin) . " >/dev/null 2>&1; then pkill -TERM -f " . Ssh::q($coreBin) . "; fi";
+                    $termCmd = "for p in \$(fstat $dir 2>/dev/null | awk 'NR>1 {print \$3}'); do kill -9 \$p 2>/dev/null || true; done; "
+                        . ($c['port'] ? "for p in \$(sockstat -46l -P tcp -p {$c['port']} 2>/dev/null | awk 'NR>1 {print \$3}'); do kill -9 \$p 2>/dev/null || true; done; " : "")
+                        . "rm -f $dir/pid";
                     $ssh->run($termCmd, 5);
-                    sleep(2);
+                    sleep(1);
                     $stopped = true;
                 } else {
                     throw new ApiError("Kanal durdurulamadı (zaman aşımı): {$c['name']}. Lütfen zorla kapatmayı (force) deneyin.", 504, 'channel_stop_timeout');
@@ -243,6 +252,8 @@ final class Control
                 'status' => 'stopped',
             ];
         }
+
+        Status::invalidate();
 
         Audit::log('server.stop', $actor, 'CH: ' . implode(',', $resolved), [
             'channels' => $resolved,
@@ -286,7 +297,7 @@ final class Control
 
         $dir = Ssh::q($core['path']);
         $bin = Ssh::q('./' . $core['bin']);
-        $startCmd = "cd $dir && chmod u+x $bin && nohup $bin </dev/null >/dev/null 2>&1 &";
+        $startCmd = "cd $dir && if [ -x ./vrunner ]; then ./vrunner --daemon --pid-path=pid --file={$core['bin']} >/dev/null 2>&1 & else chmod u+x $bin && nohup $bin </dev/null >/dev/null 2>&1 & fi";
         $stopCmd = self::coreStopCommand($core);
         $cmd = match ($action) {
             'start' => $startCmd,
@@ -301,6 +312,7 @@ final class Control
             self::clearManualStop($core['name']);
             Events::resolveOpen(Events::TYPE_SERVICE_DOWN, $core['name'], "Servis manuel {$action} işlemi ile başlatıldı");
         }
+        Status::invalidate();
 
         return ['job' => $job, 'warnings' => $depCheck['warnings'] ?? []];
     }

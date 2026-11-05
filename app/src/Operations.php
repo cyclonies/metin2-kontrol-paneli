@@ -71,7 +71,11 @@ final class Operations
             $tail = array_slice($cols, 3);
             $preview = array_values(array_filter(array_map('trim', $tail)));
 
-            if ($size > 0) {
+            // Sadece gercek hatalari say (acilis sirasindaki zararsiz heart_idle loglarini haric tut)
+            $realErrors = array_values(array_filter($preview, fn($l) => !preg_match('/heart_idle:\s*losing\s+\d+\s+seconds/i', $l)));
+            $hasReal = ($size > 0 && !empty($realErrors));
+
+            if ($hasReal) {
                 $totalErrors += $size;
                 $errorCoresCount++;
             }
@@ -79,11 +83,11 @@ final class Operations
             $coresData[$name] = [
                 'name' => $name,
                 'path' => $paths[$name] ?? '',
-                'size' => $size,
-                'size_fmt' => self::formatBytes($size),
+                'size' => $hasReal ? $size : 0,
+                'size_fmt' => self::formatBytes($hasReal ? $size : 0),
                 'mtime' => $mtime,
-                'has_error' => $size > 0,
-                'preview' => $preview,
+                'has_error' => $hasReal,
+                'preview' => $realErrors,
             ];
         }
 

@@ -1908,6 +1908,36 @@ code, pre, kbd, .mono, .code-block, .xterm, input.mono, textarea.mono, .b-log, .
 
 /* catalog */
 .modal--md { max-width: 620px; }
+.modal--lg { max-width: 820px; width: min(92vw, 820px); }
+.modal--xl { max-width: 980px; width: min(94vw, 980px); }
+
+/* AI Diagnosis View */
+.ai-diag-card {
+  display: flex; flex-direction: column; gap: 14px; width: 100%;
+}
+.ai-diag-section {
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px;
+}
+.ai-diag-section__title {
+  display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 13.5px; margin-bottom: 8px; color: var(--text);
+}
+.ai-diag-section__body {
+  font-size: 13.5px; line-height: 1.6; color: var(--text-2); white-space: pre-line; word-break: break-word;
+}
+.ai-diag-section--solution {
+  background: color-mix(in srgb, var(--success) 8%, var(--surface-2));
+  border-color: color-mix(in srgb, var(--success) 35%, var(--border));
+}
+.ai-diag-section--solution .ai-diag-section__title {
+  color: var(--success);
+}
+.ai-diag-section--cause {
+  background: color-mix(in srgb, var(--danger) 6%, var(--surface-2));
+  border-color: color-mix(in srgb, var(--danger) 30%, var(--border));
+}
+.ai-diag-section--cause .ai-diag-section__title {
+  color: var(--danger);
+}
 .modal textarea.input { min-height: 72px; resize: vertical; font-size: 13px; }
 
 /* channel selector modal */

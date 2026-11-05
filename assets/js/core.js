@@ -172,16 +172,22 @@ function toast(message, { type = 'info', title = '', timeout = 4200 } = {}) {
    input:  single field  → resolves to the trimmed string, or null
    fields: [{name,...}]  → resolves to { name: value }, or null
    neither               → resolves to true / false */
-function dialog({ title, message = '', confirmText = 'Onayla', cancelText = 'Vazgeç', tone = 'primary', input = null, fields = null, iconName = null, wide = false }) {
+function dialog({ title, message = '', body = '', confirmText = 'Onayla', cancelText = 'Vazgeç', ok = null, tone = 'primary', input = null, fields = null, iconName = null, wide = false, size = null }) {
+  const contentMsg = message || body || '';
+  if (ok) {
+    confirmText = ok;
+    cancelText = null;
+  }
   const list = fields || (input ? [input] : []);
+  const modalClass = size ? `modal--${size}` : (wide === 'xl' ? 'modal--xl' : (wide === 'lg' ? 'modal--lg' : (wide ? 'modal--md' : 'modal--sm')));
   return new Promise(resolve => {
     const ov = document.createElement('div');
     ov.className = 'modal-overlay';
-    ov.innerHTML = `<div class="modal ${wide ? 'modal--md' : 'modal--sm'}" role="dialog" aria-modal="true" aria-labelledby="dlg-title">
+    ov.innerHTML = `<div class="modal ${modalClass}" role="dialog" aria-modal="true" aria-labelledby="dlg-title">
       <div class="modal__body">
         ${iconName ? `<div class="dlg-icon dlg-icon--${tone}">${icon(iconName)}</div>` : ''}
         <h3 class="modal__title" id="dlg-title">${esc(title)}</h3>
-        ${message ? `<div class="modal__text">${message}</div>` : ''}
+        ${contentMsg ? `<div class="modal__text">${contentMsg}</div>` : ''}
         ${list.length ? `<div class="form-stack">${list.map((f, i) => `<div class="field">${f.label ? `<label class="label" for="dlg-in-${i}">${esc(f.label)}</label>` : ''}${f.textarea
           ? `<textarea class="input${f.mono ? ' mono' : ''}" id="dlg-in-${i}" rows="${f.rows || 3}" placeholder="${esc(f.placeholder || '')}" spellcheck="false">${esc(f.value || '')}</textarea>`
           : f.options
@@ -189,7 +195,7 @@ function dialog({ title, message = '', confirmText = 'Onayla', cancelText = 'Vaz
           : `<input class="input${f.mono ? ' mono' : ''}" id="dlg-in-${i}" value="${esc(f.value || '')}" placeholder="${esc(f.placeholder || '')}" autocomplete="off" spellcheck="false">`}${f.hint ? `<span class="hint">${esc(f.hint)}</span>` : ''}</div>`).join('')}</div>` : ''}
       </div>
       <div class="modal__foot">
-        <button class="btn btn--secondary" data-act="cancel">${esc(cancelText)}</button>
+        ${cancelText ? `<button class="btn btn--secondary" data-act="cancel">${esc(cancelText)}</button>` : ''}
         <button class="btn btn--${tone}" data-act="ok">${esc(confirmText)}</button>
       </div>
     </div>`;

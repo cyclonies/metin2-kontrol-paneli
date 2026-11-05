@@ -14,7 +14,7 @@ use Throwable;
  */
 final class Status
 {
-    public const CACHE_TTL = 90; // saniye
+    public const CACHE_TTL = 5; // saniye (hızlı canlı güncelleme)
 
     /**
      * Canlı sunucudan tüm metrikleri ve servis durumlarını toplar.
@@ -183,6 +183,14 @@ final class Status
             'stale_reason' => 'Henüz toplanmış sunucu metriği bulunamadı.',
             'age_seconds' => null,
         ];
+    }
+
+    public static function invalidate(): void
+    {
+        $file = Config::storage('tmp/server_metrics_cache.json');
+        if (is_file($file)) {
+            @unlink($file);
+        }
     }
 
     private static function saveCache(array $data): void
