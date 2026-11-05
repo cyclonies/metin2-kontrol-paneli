@@ -74,19 +74,13 @@ final class Control
     public static function coreStopCommand(array $core): string
     {
         $dir = Ssh::q($core['path']);
-        $port = !empty($core['port']) ? (int) $core['port'] : 0;
-        return "for p in \$(fstat $dir 2>/dev/null | awk '\$2==\"vrunner\" {print \$3}'); do kill -9 \$p 2>/dev/null || true; done; "
-            . "if [ -f $dir/pid ]; then "
-            . "corepid=\$(cat $dir/pid 2>/dev/null); "
-            . "if [ -n \"\$corepid\" ]; then "
-            . "ppid=\$(ps -o ppid= -p \$corepid 2>/dev/null | tr -d ' '); "
-            . "if [ -n \"\$ppid\" ] && [ \"\$ppid\" -gt 1 ] 2>/dev/null; then kill -9 \$ppid 2>/dev/null || true; fi; "
-            . "kill -TERM \"\$corepid\" 2>/dev/null || kill -9 \"\$corepid\" 2>/dev/null; "
-            . "fi; rm -f $dir/pid; "
-            . "fi; "
-            . "for p in \$(fstat $dir 2>/dev/null | awk 'NR>1 {print \$3}'); do kill -9 \$p 2>/dev/null || true; done; "
-            . ($port ? "for p in \$(sockstat -46l -P tcp -p $port 2>/dev/null | awk 'NR>1 {print \$3}'); do kill -9 \$p 2>/dev/null || true; done; " : "")
-            . "echo 'STOPPED'";
+        $coreBin = $core['bin'];
+        $coreName = $core['name'];
+        return "if [ -f $dir/pid ]; then kill -INT \"\$(cat $dir/pid)\"; "
+            . "elif pgrep -f " . Ssh::q($coreBin) . " >/dev/null 2>&1; then pkill -INT -f " . Ssh::q($coreBin) . "; "
+            . "elif pgrep -f " . Ssh::q($coreName) . " >/dev/null 2>&1; then pkill -INT -f " . Ssh::q($coreName) . "; "
+            . ($core['port'] ? "elif sockstat -46l -P tcp -p {$core['port']} | awk 'NR==2{print \$3}' | grep -E '^[0-9]+$' >/dev/null; then kill -INT \"\$(sockstat -46l -P tcp -p {$core['port']} | awk 'NR==2{print \$3}')\"; " : "")
+            . "else echo 'Süreç zaten durmuş'; fi";
     }
 
     /**

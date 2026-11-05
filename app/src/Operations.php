@@ -843,6 +843,10 @@ final class Operations
         foreach ($services as $s) {
             if ($s['status'] === 'stopped') {
                 $name = $s['name'];
+                // Kanallara (CH) asla otomatik müdahale etme; CH'ler yalnızca operatör tarafından manuel yönetilir
+                if (str_contains($name, 'channel') || str_contains($name, 'core') || ($s['kind'] ?? '') === 'game') {
+                    continue;
+                }
                 if (Control::isManuallyStopped($name)) {
                     Audit::log('watchdog.skip', $actor, $name, ['reason' => 'Servis bilerek kapatildi (manual stop), atlandi']);
                     continue;

@@ -14,7 +14,7 @@ use Throwable;
  */
 final class Status
 {
-    public const CACHE_TTL = 5; // saniye (hızlı canlı güncelleme)
+    public const CACHE_TTL = 30; // saniye
 
     /**
      * Canlı sunucudan tüm metrikleri ve servis durumlarını toplar.
