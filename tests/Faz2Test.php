@@ -209,15 +209,21 @@ final class Faz2Test extends TestCase
         $res = Control::stopChannels($mockSsh, '1', $actor);
         $this->assertTrue($res['ok']);
         $this->assertSame([1], $res['channels']);
+        $this->assertSame('stop-ch', $res['job'], 'Kapatma arka plan işi olarak çalışmalıdır');
         $this->assertCount(1, $res['report']);
         $this->assertSame('channel1_core1', $res['report'][0]['core']);
-        $this->assertSame('stopped', $res['report'][0]['status']);
+        $this->assertSame('stopping', $res['report'][0]['status']);
 
         // Komutların incelenmesi: SIGINT gönderilmeli, kill -9 ve rm olmamalı
         $allCmdText = implode("\n", $executedCommands);
         $this->assertStringContainsString('kill -INT', $allCmdText);
         $this->assertStringNotContainsString('kill -9', $allCmdText);
         $this->assertStringNotContainsString('rm ', $allCmdText);
+
+        // Kapatma betiği arka planda (nohup) çalışmalı ve yalnızca seçilen çekirdeği hedeflemeli
+        $this->assertStringContainsString('nohup', $allCmdText);
+        $this->assertStringContainsString('channel1', $allCmdText);
+        $this->assertStringNotContainsString('channel2', $allCmdText);
 
         // manual_stops kaydı oluşmalı
         $this->assertTrue(Control::isManuallyStopped('channel1_core1'), 'channel1_core1 manual_stops tablosunda aktif olmalıdır');
@@ -226,6 +232,48 @@ final class Faz2Test extends TestCase
         $this->assertFalse(Control::isManuallyStopped('channel2_core1'));
         $this->assertFalse(Control::isManuallyStopped('db'));
         $this->assertFalse(Control::isManuallyStopped('auth'));
+    }
+
+    /**
+     * 4b) Kapatma işareti kalıcıdır, kapalı kanal closedChannels ile raporlanır ve açıkça
+     *     başlatılınca işaret silinir. (Restart sonrası kanalların geri açılması bu yüzdendi.)
+     */
+    public function testClosedChannelsStayClosedUntilExplicitlyStarted(): void
+    {
+        $this->getTestDb();
+        $cores = $this->sampleCores();
+
+        Control::recordManualStop('channel1_core1', 1);
+        $this->assertTrue(Control::isManuallyStopped('channel1_core1'));
+
+        // Kalıcı kayıt: expires_at = 0 olmalı ve süre geçmesi onu düşürmemeli
+        $row = Db::one("SELECT expires_at FROM manual_stops WHERE core_name = 'channel1_core1'");
+        $this->assertSame(0, (int) $row['expires_at'], 'Varsayılan kayıt kalıcı olmalıdır (expires_at = 0)');
+
+        $this->assertSame([1], Control::closedChannels($cores));
+        $this->assertFalse(in_array(2, Control::closedChannels($cores), true), 'Kapatilmayan kanal kapali sayilmamali');
+
+        // Operatör CH1'i açıkça başlatınca işaret kalkar
+        Control::clearManualStopsForChannels($cores, [1]);
+        $this->assertFalse(Control::isManuallyStopped('channel1_core1'));
+        $this->assertSame([], Control::closedChannels($cores));
+    }
+
+    /**
+     * 4c) force = true verildiğinde betik sert kapatmayı içerir; force yokken asla içermez.
+     */
+    public function testForceStopIncludesHardKillOnlyWhenRequested(): void
+    {
+        $core = ['name' => 'channel3_core1', 'path' => '/usr/game/channel3/core1', 'bin' => 'game', 'port' => 13031, 'kind' => 'game', 'rel' => 'channel3/core1'];
+
+        $alive = Control::coreAliveCommand($core);
+        $this->assertStringContainsString('ALIVE', $alive);
+        $this->assertStringContainsString('STOPPED', $alive);
+        $this->assertStringNotContainsString('kill -9', $alive);
+
+        $forceCmd = Control::coreForceKillCommand($core);
+        $this->assertStringContainsString('kill -9', $forceCmd);
+        $this->assertStringContainsString('/usr/game/channel3/core1', $forceCmd);
     }
 
     /**

@@ -20,22 +20,58 @@ final class Control
     ];
 
     /** @param array{start?: ?string, stop?: ?string} $inputs answers for menu-style start/stop scripts */
-    public static function server(Ssh $ssh, string $action, array $actor, array $inputs = [], ?string $channels = null): array
+    public static function server(Ssh $ssh, string $action, array $actor, array $inputs = [], ?string $channels = null, bool $force = false): array
     {
         $p = Servers::profile($ssh->server);
         $start = Profile::get('start', $p);
         $stop = Profile::get('stop', $p);
+        $cores = Profile::cores($p);
 
         // Kanal bazlı durdurma / yeniden başlatma
         if ($action === 'stop' && !empty($channels) && $channels !== 'all') {
-            return self::stopChannels($ssh, $channels, $actor);
+            return self::stopChannels($ssh, $channels, $actor, $force);
         }
         if ($action === 'restart' && !empty($channels) && $channels !== 'all') {
-            self::stopChannels($ssh, $channels, $actor);
+            self::stopChannels($ssh, $channels, $actor, $force);
             $action = 'start';
         }
 
-        if (in_array($action, ['start', 'restart'], true) && !empty($channels) && $channels !== 'all') {
+        $explicitChannels = !empty($channels) && $channels !== 'all';
+
+        if (in_array($action, ['start', 'restart'], true)) {
+            if ($explicitChannels) {
+                // Operatör kanalları açıkça seçtiyse niyet budur: "kapalı kalsın" işaretini kaldır.
+                try {
+                    self::clearManualStopsForChannels($cores, self::resolveChannels($cores, (string) $channels));
+                } catch (Throwable) {}
+            } elseif (self::stateEnforceEnabled()) {
+                /*
+                 * Kanal seçilmeden "başlat" / "yeniden başlat" denildiğinde sunucunun kendi
+                 * betiği (ör. admin.sh) bütün kanalları açardı ve operatörün kapattığı kanallar
+                 * geri gelirdi. Artık açılacak liste "tüm kanallar - kapalı işaretliler" olarak
+                 * hesaplanıp betiğe iletilir; betiğin ifade edemediği durumları da
+                 * reconcileChannels() düzeltir.
+                 */
+                $closed = self::closedChannels($cores);
+                if ($closed) {
+                    $open = [];
+                    foreach ($cores as $c) {
+                        $ch = Profile::channelNumber($c);
+                        if ($ch !== null && !in_array($ch, $closed, true)) {
+                            $open[$ch] = true;
+                        }
+                    }
+                    $openList = array_keys($open);
+                    sort($openList, SORT_NUMERIC);
+                    if ($openList) {
+                        $channels = implode(' ', $openList);
+                        $explicitChannels = true;
+                    }
+                }
+            }
+        }
+
+        if (in_array($action, ['start', 'restart'], true) && $explicitChannels) {
             if (preg_match('/^[0-9\s]+$/', $channels)) {
                 $chStr = trim($channels);
                 if (str_contains($start, 'admin_panel.py')) {
@@ -64,7 +100,7 @@ final class Control
             default => throw ApiError::validation('action', 'Geçersiz işlem.'),
         };
         Status::invalidate();
-        Audit::log('server.' . $action . (!empty($channels) && $channels !== 'all' ? " (CH: $channels)" : ''), $actor, $p['root']);
+        Audit::log('server.' . $action . ($explicitChannels ? " (CH: $channels)" : ''), $actor, $p['root']);
         return $result;
     }
 
@@ -127,13 +163,17 @@ final class Control
     }
 
     /**
-     * Manuel durdurulan çekirdeği DB'ye kaydeder (varsayılan TTL: 30 dakika).
+     * Manuel durdurulan çekirdeği DB'ye kaydeder.
+     *
+     * $ttlSec = 0 (varsayılan) kaydı KALICI yapar: kanal, operatör onu açıkça başlatana kadar
+     * kapalı sayılır. Eskiden 30 dakikalık TTL vardı ve süre dolunca panel kanalın bilerek
+     * kapatıldığını unutuyordu; sunucu yeniden başlatıldığında kapalı kanallar geri açılıyordu.
      */
-    public static function recordManualStop(string $coreName, ?int $userId = null, int $ttlSec = 1800): void
+    public static function recordManualStop(string $coreName, ?int $userId = null, int $ttlSec = 0): void
     {
         if (!Db::configured()) return;
         $now = time();
-        $expires = $now + $ttlSec;
+        $expires = $ttlSec > 0 ? $now + $ttlSec : 0;
         try {
             Db::exec("DELETE FROM manual_stops WHERE core_name = ?", [$coreName]);
             Db::exec(
@@ -163,10 +203,141 @@ final class Control
         try {
             $row = Db::one("SELECT expires_at FROM manual_stops WHERE core_name = ?", [$coreName]);
             if (!$row) return false;
-            return ((int) $row['expires_at']) > time();
+            $expires = (int) $row['expires_at'];
+            return $expires === 0 || $expires > time();
         } catch (\Throwable) {
             return false;
         }
+    }
+
+    /** Bilerek kapatılmış (kalıcı veya TTL'i geçerli) tüm çekirdek adları. */
+    public static function manuallyStoppedCores(): array
+    {
+        if (!Db::configured()) return [];
+        try {
+            $now = time();
+            $rows = Db::all("SELECT core_name FROM manual_stops WHERE expires_at = 0 OR expires_at > ?", [$now]);
+            return array_values(array_map(static fn(array $r) => (string) $r['core_name'], $rows));
+        } catch (\Throwable) {
+            return [];
+        }
+    }
+
+    /**
+     * Kapalı tutulması gereken kanal numaraları: bir kanalın TÜM çekirdekleri bilerek
+     * kapatılmışsa o kanal kapalı sayılır.
+     */
+    public static function closedChannels(array $cores): array
+    {
+        $marked = self::manuallyStoppedCores();
+        if (!$marked) return [];
+
+        $byChannel = [];
+        foreach ($cores as $c) {
+            $ch = Profile::channelNumber($c);
+            if ($ch === null) continue;
+            $byChannel[$ch][] = (string) $c['name'];
+        }
+
+        $closed = [];
+        foreach ($byChannel as $ch => $names) {
+            $stopped = array_filter($names, static fn(string $n) => in_array($n, $marked, true));
+            if (count($stopped) === count($names)) {
+                $closed[] = (int) $ch;
+            }
+        }
+        sort($closed, SORT_NUMERIC);
+        return $closed;
+    }
+
+    /** Operatör bir kanalı açıkça başlattığında o kanalın "kapalı kalsın" işaretini siler. */
+    public static function clearManualStopsForChannels(array $cores, array $channels): void
+    {
+        foreach ($cores as $c) {
+            $ch = Profile::channelNumber($c);
+            if ($ch !== null && in_array($ch, $channels, true)) {
+                self::clearManualStop((string) $c['name']);
+            }
+        }
+    }
+
+    /** Kanal durumu zorlaması açık mı (varsayılan: açık). */
+    public static function stateEnforceEnabled(): bool
+    {
+        $v = Settings::get('channel_state_enforce');
+        if ($v === null || $v === '') return true;
+        return !in_array(strtolower((string) $v), ['0', 'false', 'off', 'no'], true);
+    }
+
+    /**
+     * Kapalı işaretli olduğu hâlde çalışır durumda bulunan kanal çekirdeklerini tekrar kapatır.
+     *
+     * Sunucunun kendi başlatma betiği (ör. admin.sh) kanal seçimini her zaman ifade edemediği
+     * için bu adım son söz sahibidir: operatörün bıraktığı duruma geri döndürür.
+     * db ve auth'a asla dokunmaz.
+     */
+    public static function reconcileChannels(object $ssh, array $actor): array
+    {
+        if (!self::stateEnforceEnabled()) {
+            return ['enabled' => false, 'stopped' => []];
+        }
+        $marked = self::manuallyStoppedCores();
+        if (!$marked) {
+            return ['enabled' => true, 'stopped' => []];
+        }
+
+        try {
+            $cores = Profile::cores(Servers::profile($ssh->server));
+            $status = Status::cached($ssh);
+        } catch (Throwable) {
+            return ['enabled' => true, 'stopped' => []];
+        }
+
+        $state = [];
+        foreach (($status['services'] ?? []) as $svc) {
+            $state[(string) ($svc['name'] ?? '')] = (string) ($svc['status'] ?? '');
+        }
+
+        $stopped = [];
+        foreach ($cores as $c) {
+            $name = (string) $c['name'];
+            if (Profile::channelNumber($c) === null) continue;          // db / auth
+            if (!in_array($name, $marked, true)) continue;
+            if (($state[$name] ?? 'stopped') !== 'running') continue;
+            try {
+                $ssh->run(self::coreStopCommand($c), 10);
+                $stopped[] = $name;
+            } catch (Throwable) {}
+        }
+
+        if ($stopped) {
+            Status::invalidate();
+            Audit::log('channel.reconcile', $actor, implode(',', $stopped), [
+                'reason' => 'Kanal kapalı işaretliydi ama çalışıyordu; operatörün bıraktığı duruma döndürüldü',
+                'cores' => $stopped,
+            ]);
+        }
+
+        return ['enabled' => true, 'stopped' => $stopped];
+    }
+
+    /** Çekirdeğin ayakta olup olmadığını "ALIVE"/"STOPPED" olarak basan komut (pure). */
+    public static function coreAliveCommand(array $core): string
+    {
+        $dir = Ssh::q($core['path']);
+        return "if [ -f $dir/pid ] && kill -0 \$(cat $dir/pid 2>/dev/null) 2>/dev/null; then echo 'ALIVE'; "
+            . ($core['port'] ? "elif sockstat -46l -P tcp -p {$core['port']} 2>/dev/null | grep -E ':[0-9]+' >/dev/null; then echo 'ALIVE'; " : "")
+            . "elif [ -n \"\$(fstat $dir 2>/dev/null | awk 'NR>1 {print \$3}')\" ]; then echo 'ALIVE'; "
+            . "else echo 'STOPPED'; fi";
+    }
+
+    /** Yalnızca force ile kullanılan sert kapatma komutu (pure). */
+    public static function coreForceKillCommand(array $core): string
+    {
+        $dir = Ssh::q($core['path']);
+        return "for p in \$(fstat $dir 2>/dev/null | awk 'NR>1 {print \$3}'); do kill -9 \$p 2>/dev/null || true; done; "
+            . ($core['port'] ? "for p in \$(sockstat -46l -P tcp -p {$core['port']} 2>/dev/null | awk 'NR>1 {print \$3}'); do kill -9 \$p 2>/dev/null || true; done; " : "")
+            . "rm -f $dir/pid";
     }
 
     /**
@@ -187,78 +358,76 @@ final class Control
         }
 
         $timeoutSec = (int) (Settings::get('channel_stop_timeout_sec') ?: 60);
-        $startTs = time();
+        $timeoutSec = max(5, min(600, $timeoutSec));
+
+        $tag = 'stop-ch';
+        if (self::isJobRunning($ssh, $tag)) {
+            throw new ApiError('Bir kanal kapatma işlemi hâlâ sürüyor. Lütfen tamamlanmasını bekleyin.', 409, 'job_running');
+        }
+
+        /*
+         * Kapatma tek bir arka plan betiği olarak sunucuda çalışır.
+         *
+         * Eskiden her çekirdek için PHP tarafında sırayla $timeoutSec kadar beklenirdi; 6
+         * çekirdekli bir seçim (ör. CH3 + CH4) 360 saniyeye kadar sürebildiği için istek
+         * Api.php'deki set_time_limit(300) sınırına takılıyor ve kullanıcıya hiç yanıt
+         * dönmüyordu. Artık yanıt anında döner, ilerleme iş kaydından (control/job) izlenir.
+         */
+        $steps = [];
+        $steps[] = 'echo ' . Ssh::q('Kapatilacak kanallar: CH' . implode(', CH', $resolved)
+            . ' (' . count($targetCores) . ' cekirdek, cekirdek basina en fazla ' . $timeoutSec . ' sn)');
+
         $report = [];
-
         foreach ($targetCores as $c) {
-            $dir = Ssh::q($c['path']);
-            $coreBin = $c['bin'];
             $ch = Profile::channelNumber($c);
+            $label = 'CH' . $ch . ' / ' . $c['name'];
+            $alive = self::coreAliveCommand($c);
 
-            // Fetch running PID before stopping if available
-            $pidRes = $ssh->run("if [ -f $dir/pid ]; then cat $dir/pid; elif pgrep -f " . Ssh::q($coreBin) . " >/dev/null 2>&1; then pgrep -f " . Ssh::q($coreBin) . " | head -n 1; fi", 5);
-            $pid = trim($pidRes['out'] ?? '');
+            $steps[] = 'echo ' . Ssh::q('--- ' . $label . ': SIGINT gonderiliyor');
+            $steps[] = '( ' . self::coreStopCommand($c) . ' ) >/dev/null 2>&1 || true';
+            $steps[] = 'i=0; while [ $i -lt ' . $timeoutSec . ' ]; do '
+                . '[ "$(' . $alive . ')" = "STOPPED" ] && break; sleep 1; i=$((i+1)); done';
 
-            // 1. Send stop command (kills vrunner first to prevent respawn, then stops core)
-            $stopCmd = self::coreStopCommand($c);
-            $ssh->run($stopCmd, 10);
-
-            // Record manual stop in DB to prevent watchdog auto-restart
-            self::recordManualStop($c['name'], (int) ($actor['id'] ?? 0), 1800);
-
-            // 2. Wait up to timeoutSec for PID, processes in dir and port listening to terminate
-            $stopped = false;
-            $checkInterval = 1;
-            $coreStartTs = time();
-            while ((time() - $coreStartTs) < $timeoutSec) {
-                $checkCmd = "if [ -f $dir/pid ] && kill -0 \$(cat $dir/pid 2>/dev/null) 2>/dev/null; then echo 'ALIVE'; "
-                    . ($c['port'] ? "elif sockstat -46l -P tcp -p {$c['port']} 2>/dev/null | grep -E ':[0-9]+' >/dev/null; then echo 'ALIVE'; " : "")
-                    . "elif [ -n \"\$(fstat $dir 2>/dev/null | awk 'NR>1 {print \$3}')\" ]; then echo 'ALIVE'; "
-                    . "else echo 'STOPPED'; fi";
-                $checkRes = $ssh->run($checkCmd, 5);
-                if (trim($checkRes['out'] ?? '') === 'STOPPED') {
-                    $stopped = true;
-                    break;
-                }
-                sleep($checkInterval);
-            }
-
-            $elapsed = time() - $coreStartTs;
-
-            if (!$stopped) {
-                if ($force) {
-                    $termCmd = "for p in \$(fstat $dir 2>/dev/null | awk 'NR>1 {print \$3}'); do kill -9 \$p 2>/dev/null || true; done; "
-                        . ($c['port'] ? "for p in \$(sockstat -46l -P tcp -p {$c['port']} 2>/dev/null | awk 'NR>1 {print \$3}'); do kill -9 \$p 2>/dev/null || true; done; " : "")
-                        . "rm -f $dir/pid";
-                    $ssh->run($termCmd, 5);
-                    sleep(1);
-                    $stopped = true;
-                } else {
-                    throw new ApiError("Kanal durdurulamadı (zaman aşımı): {$c['name']}. Lütfen zorla kapatmayı (force) deneyin.", 504, 'channel_stop_timeout');
-                }
+            if ($force) {
+                $steps[] = 'if [ "$(' . $alive . ')" = "STOPPED" ]; then echo ' . Ssh::q($label . ': durdu')
+                    . '; else ( ' . self::coreForceKillCommand($c) . ' ) >/dev/null 2>&1; echo '
+                    . Ssh::q($label . ': yanit vermedi, zorla kapatildi') . '; fi';
+            } else {
+                $steps[] = 'if [ "$(' . $alive . ')" = "STOPPED" ]; then echo ' . Ssh::q($label . ': durdu')
+                    . '; else echo ' . Ssh::q($label . ': UYARI - ' . $timeoutSec
+                    . ' sn icinde kapanmadi, zorla kapatmayi deneyin') . '; fi';
             }
 
             $report[] = [
                 'core' => $c['name'],
                 'channel' => $ch,
-                'pid' => $pid !== '' ? (int) $pid : null,
-                'duration_sec' => $elapsed,
-                'status' => 'stopped',
+                'status' => 'stopping',
             ];
         }
 
+        // Niyet kaydı kalıcıdır: kanal, açıkça başlatılana kadar kapalı kalır.
+        foreach ($targetCores as $c) {
+            self::recordManualStop((string) $c['name'], (int) ($actor['id'] ?? 0));
+        }
+
+        $job = self::background($ssh, implode('; ', $steps), $tag);
         Status::invalidate();
 
         Audit::log('server.stop', $actor, 'CH: ' . implode(',', $resolved), [
             'channels' => $resolved,
             'cores' => array_column($targetCores, 'name'),
             'tag' => 'stop-ch',
+            'force' => $force,
+            'timeout_sec' => $timeoutSec,
             'report' => $report,
         ]);
 
         return [
             'ok' => true,
+            'job' => $job,
             'channels' => $resolved,
+            'timeout_sec' => $timeoutSec,
+            'force' => $force,
             'report' => $report,
         ];
     }
@@ -314,7 +483,7 @@ final class Control
     /**
      * Arka plan görevinin hala sürüp sürmediğini denetler (aynı anda mükerrer tıklamayı önler).
      */
-    public static function isJobRunning(Ssh $ssh, string $tag): bool
+    public static function isJobRunning(object $ssh, string $tag): bool
     {
         $log = self::logPath($ssh, $tag);
         $cmd = 'if [ -f ' . Ssh::q($log) . ' ]; then '
@@ -721,13 +890,13 @@ final class Control
         return self::clean($res['out']);
     }
 
-    private static function logDir(Ssh $ssh): string
+    private static function logDir(object $ssh): string
     {
         $u = preg_replace('/[^A-Za-z0-9_-]/', '', (string) ($ssh->server['username'] ?? 'default'));
         return '/var/tmp/m2panel-' . ($u !== '' ? $u : 'default');
     }
 
-    private static function logPath(Ssh $ssh, string $tag): string
+    private static function logPath(object $ssh, string $tag): string
     {
         return self::logDir($ssh) . '/' . $tag . '.log';
     }
@@ -736,7 +905,7 @@ final class Control
      * Detached run: output goes to a log file, nohup survives the SSH session closing, and the
      * request returns immediately (start scripts keep running for a long time).
      */
-    private static function background(Ssh $ssh, string $cmd, string $tag): string
+    private static function background(object $ssh, string $cmd, string $tag): string
     {
         $dir = self::logDir($ssh);
         $log = self::logPath($ssh, $tag);

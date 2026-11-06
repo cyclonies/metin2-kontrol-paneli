@@ -393,7 +393,9 @@ final class Api
                     }
                 }
                 $channels = $i->has('channels') ? $i->str('channels', 0, 64, 'Kanallar') : null;
-                return Control::server(Ssh::connect(null, null, $u), $i->enum('action', Control::SERVER_ACTIONS, 'İşlem'), $u, $inputs, $channels);
+                // force: kanal SIGINT ile kapanmazsa sert kapatma (önceden rotada yoktu, bu yüzden
+                // "zorla kapatmayı deneyin" hatası panelden tetiklenemiyordu).
+                return Control::server(Ssh::connect(null, null, $u), $i->enum('action', Control::SERVER_ACTIONS, 'İşlem'), $u, $inputs, $channels, $i->bool('force'));
             }],
             'POST control/service' => ['perm' => 'server.control', 'fn' => function (array $u) use ($in) {
                 $i = $in();

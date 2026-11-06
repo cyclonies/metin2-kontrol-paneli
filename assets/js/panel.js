@@ -1201,18 +1201,30 @@ async function serverAction(kind, preselectedChannels = null) {
       restart: ['Sunucu yeniden başlatılsın mı?', `${t.stop}  →  ${t.start}`, 'Yeniden başlat', 'primary'],
     };
     const [title, cmd, confirmText, tone] = texts[kind];
+    let force = false;
     if (kind !== 'start' && ME.confirm_critical) {
       const conns = STATUS?.metrics?.connections;
       let confirmMsg = `Tüm kanallar kapanacak${conns ? ` ve <strong>${conns}</strong> aktif bağlantı kesilecek` : ''}. Çalışacak komut:<code class="code-block">${esc(cmd)}</code>`;
-      if (chosenChannels && chosenChannels !== 'all') {
+      const perChannel = chosenChannels && chosenChannels !== 'all';
+      if (perChannel) {
         const chList = chosenChannels.split(' ').map(c => 'CH' + c).join(' ve ');
         confirmMsg = `${chList} kapatılacak, auth ve db çalışmaya devam edecek.${conns ? ` ${conns} oyuncunun bağlantısı kesilecek.` : ''}`;
       }
-      const ok = await dialog({
+      // Kanal bazlı kapatmada kapatma biçimi seçilebilir: güvenli SIGINT, veya yanıt vermezse zorla.
+      const fields = perChannel ? [{
+        name: 'mode', label: 'Kapatma biçimi', value: 'safe',
+        options: [
+          { value: 'safe', label: 'Güvenli kapat (SIGINT — çekirdek kaydını yazıp kapanır)' },
+          { value: 'force', label: 'Yanıt vermezse zorla kapat (kill -9)' },
+        ],
+        hint: 'Güvenli kapatma her çekirdek için ayarlanan süre kadar bekler; işlem arka planda sürer.',
+      }] : null;
+      const res = await dialog({
         title, confirmText, tone, iconName: 'alert',
-        message: confirmMsg,
+        message: confirmMsg, fields,
       });
-      if (!ok) return;
+      if (!res) return;
+      if (fields) force = res.mode === 'force';
     }
         if (kind === 'start' || kind === 'restart') {
       const preflightOk = await runPreflightModal(chosenChannels || 'all');
@@ -1226,6 +1238,7 @@ Status.acting = true;
       if (chosenChannels) {
         body.channels = chosenChannels;
       }
+      if (force) body.force = true;
       // start / stop scripts that are menus ("how many channels?"): ask, remember the last answer
       for (let round = 0; round < 3 && !r; round++) {
         try {
@@ -1253,7 +1266,10 @@ Status.acting = true;
       const startMsg = chosenChannels && chosenChannels !== 'all'
         ? `Başlatma komutu sunucuda çalışıyor (Seçilen Kanallar: ${chosenChannels}).`
         : 'Başlatma komutu sunucuda çalışıyor. Servisler sırayla açılacak.';
-      toastAction(kind === 'start' ? startMsg : kind === 'stop' ? 'Kapatma komutu sunucuda çalışıyor.' : 'Yeniden başlatma sürüyor (kapatma → 10 sn bekleme → başlatma).',
+      const stopMsg = chosenChannels && chosenChannels !== 'all'
+        ? `Kapatma arka planda sürüyor (CH: ${chosenChannels}${r.timeout_sec ? `, çekirdek başına en fazla ${r.timeout_sec} sn` : ''}). Çıktıdan ilerlemeyi izleyebilirsiniz.`
+        : 'Kapatma komutu sunucuda çalışıyor.';
+      toastAction(kind === 'start' ? startMsg : kind === 'stop' ? stopMsg : 'Yeniden başlatma sürüyor (kapatma → 10 sn bekleme → başlatma).',
         { title: 'Komut gönderildi', type: 'success', action: 'Çıktıyı gör', onAction: () => showOutput('Komut çıktısı', '', { job: r.job, sub: cmd }) });
       Status.boost(kind === 'restart' ? 20 : 14);
       Activity.load();

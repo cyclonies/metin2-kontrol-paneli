@@ -816,9 +816,16 @@ final class Operations
      */
     public static function watchdogTick(Ssh $ssh, array $actor): array
     {
+        /*
+         * Kanal durumu zorlaması watchdog'dan BAĞIMSIZ çalışır: operatörün kapattığı bir kanal,
+         * sunucunun kendi başlatma betiği onu geri açtıysa tekrar kapatılır. Watchdog kapalıyken
+         * de çalışması gerekir, bu yüzden enabled kontrolünden önce.
+         */
+        $channelState = Control::reconcileChannels($ssh, $actor);
+
         $enabled = (bool) Settings::get('watchdog_enabled');
         if (!$enabled) {
-            return ['enabled' => false, 'restarted' => []];
+            return ['enabled' => false, 'restarted' => [], 'channels_reconciled' => $channelState['stopped']];
         }
 
         $status = Status::collect($ssh);
@@ -827,7 +834,7 @@ final class Operations
 
         // If whole server is stopped deliberately, do not force-start
         if ($summary['state'] === 'stopped') {
-            return ['enabled' => true, 'state' => 'stopped', 'restarted' => []];
+            return ['enabled' => true, 'state' => 'stopped', 'restarted' => [], 'channels_reconciled' => $channelState['stopped']];
         }
 
         $restarted = [];
@@ -869,6 +876,7 @@ final class Operations
             'enabled' => true,
             'summary' => $summary,
             'restarted' => $restarted,
+            'channels_reconciled' => $channelState['stopped'],
             'checked_at' => $now,
         ];
     }
