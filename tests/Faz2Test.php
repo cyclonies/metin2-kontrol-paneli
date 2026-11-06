@@ -277,6 +277,27 @@ final class Faz2Test extends TestCase
     }
 
     /**
+     * 4d) Log temizleme: profil alanı boşsa sunucuda var olan betik aranır (admin.sh dahil),
+     *     operatör kendi komutunu yazmışsa ona dokunulmaz.
+     */
+    public function testClearCommandFallsBackToExistingScript(): void
+    {
+        $default = \M2\Profile::normalize(['root' => '/usr/home'], false);
+        $cmd = Control::clearCommand($default);
+
+        // Varsayılan haldeyken: sunucuda hangisi varsa o kullanılır
+        $this->assertStringContainsString('admin.sh 3', $cmd, 'admin.sh varsa kullanilmali');
+        $this->assertStringContainsString('admin_panel.py 33', $cmd);
+        $this->assertStringContainsString('clear.py', $cmd);
+        $this->assertStringContainsString('clear.sh', $cmd, 'son care olarak varsayilan da zincirde kalmali');
+        $this->assertStringContainsString('/usr/home', $cmd);
+
+        // Operatör kendi komutunu yazdıysa zincir devreye girmez
+        $custom = \M2\Profile::normalize(['root' => '/usr/home', 'clear' => 'cd {root} && sh benim_temizlik.sh'], false);
+        $this->assertSame('cd /usr/home && sh benim_temizlik.sh', Control::clearCommand($custom));
+    }
+
+    /**
      * 5) Watchdog bilerek kapatılan kanalı yeniden başlatmaz; TTL bitince yeniden başlatır.
      */
     public function testWatchdogSkipsManuallyStoppedCoresUntilTtlExpires(): void

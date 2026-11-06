@@ -1315,7 +1315,7 @@ Status.acting = true;
   const Quick = {
     items: [
       { id: 'quest', icon: 'code', tone: 'primary', title: 'Quest derle', cmd: () => 'sh admin.sh 4', out: true },
-      { id: 'clear', icon: 'eraser', tone: 'warning', title: 'Logları temizle', cmd: () => 'sh admin.sh 3', out: true },
+      { id: 'clear', icon: 'eraser', tone: 'warning', title: 'Logları temizle', cmd: () => SERVER.tokens?.clear || 'sh admin.sh 3', out: true },
       { id: 'backup', icon: 'archive', tone: 'success', title: 'Oyun & DB yedeği', cmd: () => 'sh admin.sh 5', job: true },
       { id: 'fullrestart', icon: 'refresh', tone: 'danger', title: 'Tam yeniden başlat', cmd: () => 'sh admin.sh 2 && 1', job: true },
       { id: 'cores', icon: 'alert', tone: 'danger', title: 'Çökme kontrolü (.core)', cmd: () => 'find *.core', out: true },

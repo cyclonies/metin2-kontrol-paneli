@@ -96,12 +96,37 @@ final class Control
             'stop' => ['job' => self::background($ssh, $stop, 'stop')],
             // stop scripts usually return before every core has saved; give them time
             'restart' => ['job' => self::background($ssh, "( $stop ); sleep 10; ( $start )", 'restart')],
-            'clear' => ['output' => self::foreground($ssh, Profile::get('clear', $p), 120)],
+            'clear' => ['output' => self::foreground($ssh, self::clearCommand($p), 120)],
             default => throw ApiError::validation('action', 'Geçersiz işlem.'),
         };
         Status::invalidate();
         Audit::log('server.' . $action . ($explicitChannels ? " (CH: $channels)" : ''), $actor, $p['root']);
         return $result;
+    }
+
+    /**
+     * Log temizleme komutunu üretir.
+     *
+     * Profilde özel bir komut girilmişse doğrudan o çalışır. Alan boş bırakıldığında
+     * Profile::DEFAULT devreye giriyor ve bu varsayılan (sh clear.sh) çoğu kurulumda
+     * bulunmadığı için "sh: cannot open clear.sh" (çıkış kodu 127) alınıyordu: betik
+     * hiç çalışmadığı hâlde kullanıcı temizlik yapıldığını sanabiliyordu. Varsayılan
+     * haldeyken sunucuda gerçekten var olan betik aranır.
+     */
+    public static function clearCommand(array $p): string
+    {
+        $configured = Profile::get('clear', $p);
+        $raw = trim((string) ($p['clear'] ?? Profile::DEFAULT['clear']));
+        if ($raw !== Profile::DEFAULT['clear']) {
+            return $configured;
+        }
+
+        $root = Profile::get('root', $p);
+        return 'if [ -f ' . Ssh::q($root . '/main/admin_panel.py') . ' ]; then cd ' . Ssh::q($root . '/main') . ' && python3 admin_panel.py 33; '
+            . 'elif [ -f ' . Ssh::q($root . '/admin.sh') . ' ]; then cd ' . Ssh::q($root) . ' && sh admin.sh 3; '
+            . 'elif [ -f ' . Ssh::q($root . '/clear.py') . ' ]; then cd ' . Ssh::q($root) . ' && python3 clear.py; '
+            . 'elif [ -f ' . Ssh::q($root . '/clear.sh') . ' ]; then ' . $configured . '; '
+            . 'else echo "Temizleme betigi bulunamadi: admin.sh, clear.sh veya clear.py yok. Ayarlar > Profil bolumunden komutu elle girin."; exit 127; fi';
     }
 
     /**
@@ -831,7 +856,7 @@ final class Control
                 'backup'
             )],
             'cores' => ['output' => self::foreground($ssh, 'find ' . $q($root) . ' -name "*.core" -type f -mtime -7 -exec ls -lh {} \; 2>/dev/null | head -n 50; echo "---"; echo "Son 7 günde oluşan core dosyaları listelendi."', 120)],
-            'cleanall' => ['output' => self::foreground($ssh, 'if [ -f ' . $q($root . '/main/admin_panel.py') . ' ]; then cd ' . $q($root . '/main') . ' && python3 admin_panel.py 33; elif [ -f ' . $q($root . '/clear.py') . ' ]; then cd ' . $q($root) . ' && python3 clear.py; else ' . Profile::get('clear', $p) . '; fi', 180)],
+            'cleanall' => ['output' => self::foreground($ssh, 'if [ -f ' . $q($root . '/main/admin_panel.py') . ' ]; then cd ' . $q($root . '/main') . ' && python3 admin_panel.py 33; elif [ -f ' . $q($root . '/clear.py') . ' ]; then cd ' . $q($root) . ' && python3 clear.py; else ' . self::clearCommand($p) . '; fi', 180)],
             'db_backup' => ['job' => self::background($ssh, 'if [ -f ' . $q($root . '/main/admin_panel.py') . ' ]; then cd ' . $q($root . '/main') . ' && python3 admin_panel.py 4; elif [ -d ' . $q($root . '/baks/db') . ' ]; then make -C ' . $q($root . '/baks/db') . ' dump; else mkdir -p ' . $q($backupDir) . ' && mysqldump --all-databases | gzip > ' . $q($backupDir . '/mysql_$(date +%Y-%m-%d_%H%M).sql.gz') . '; fi', 'db_backup')],
             'gen' => ['output' => self::foreground($ssh, 'if [ -f ' . $q($root . '/main/admin_panel.py') . ' ]; then cd ' . $q($root . '/main') . ' && python3 admin_panel.py 666; elif [ -f ' . $q($root . '/gen.py') . ' ]; then cd ' . $q($root) . ' && python3 gen.py; else echo "gen.py bulunamadı."; fi', 120)],
             'search_ports' => ['output' => self::foreground($ssh, 'if [ -f ' . $q($root . '/main/admin_panel.py') . ' ]; then cd ' . $q($root . '/main') . ' && python3 admin_panel.py 999; else grep -r "PORT" ' . $q($root) . '/srv1/ 2>/dev/null | head -n 40; fi', 120)],
