@@ -13,5 +13,5 @@ final class Brand
     public const LOGO = 'assets/img/logo.png';
     public const LOGO_LARGE = 'assets/img/logo512.png';
     public const FAVICON = 'assets/img/favicon.ico';
-    public const VERSION = '1.0.1';
+    public const VERSION = '1.0.2';
 }

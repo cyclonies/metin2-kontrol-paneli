@@ -51,8 +51,14 @@ final class IpRulesAndInstallerTest extends TestCase
         // When trust_proxy is false, REMOTE_ADDR is returned
         $this->assertSame('198.51.100.10', Request::ip());
 
-        // When trust_proxy is true, rightmost proxy IP is preferred
+        // trust_proxy alone is not enough: the request must really come from a trusted proxy,
+        // otherwise anyone could spoof X-Forwarded-For and bypass the IP allowlist.
         Config::set('trust_proxy', true);
+        Config::set('trust_proxy_ips', []);
+        $this->assertSame('198.51.100.10', Request::ip());
+
+        // Once that proxy is trusted, the rightmost forwarded IP is preferred
+        Config::set('trust_proxy_ips', ['198.51.100.0/24']);
         $this->assertSame('203.0.113.50', Request::ip());
 
         // When trust_proxy_header is set (e.g. CF-Connecting-IP)
@@ -60,9 +66,19 @@ final class IpRulesAndInstallerTest extends TestCase
         $_SERVER['HTTP_CF_CONNECTING_IP'] = '198.51.100.99';
         $this->assertSame('198.51.100.99', Request::ip());
 
+        // A request from an untrusted address ignores every proxy header
+        $_SERVER['REMOTE_ADDR'] = '203.0.113.200';
+        $this->assertSame('203.0.113.200', Request::ip());
+
+        // Empty list falls back to loopback / private ranges (reverse proxy on the same host)
+        Config::set('trust_proxy_ips', []);
+        $_SERVER['REMOTE_ADDR'] = '127.0.0.1';
+        $this->assertSame('198.51.100.99', Request::ip());
+
         // Reset
         Config::set('trust_proxy', false);
         Config::set('trust_proxy_header', null);
+        Config::set('trust_proxy_ips', []);
         unset($_SERVER['HTTP_CF_CONNECTING_IP'], $_SERVER['HTTP_X_FORWARDED_FOR'], $_SERVER['REMOTE_ADDR']);
     }
 }

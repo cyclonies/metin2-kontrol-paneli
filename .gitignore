@@ -1,6 +1,13 @@
-# Temporary & local scripts
+# Temporary & local scripts (never commit anything with connection details in it)
 run_ssh.php
 upload_file.php
+query_db.php
+check_seyis.php
+_devcli.php
+/tmp_*.php
+/test_*.php
+/debug_*.php
+/scratch/
 
 # Environment & Local Configuration
 .env

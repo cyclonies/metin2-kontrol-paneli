@@ -14,9 +14,15 @@ final class Request
         return strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
     }
 
+    /**
+     * Gerçek istemci IP'si. Proxy başlıkları (X-Forwarded-For, CF-Connecting-IP…) yalnızca
+     * istek GERÇEKTEN güvenilen bir proxy'den geldiğinde okunur; aksi halde herkes bu başlığı
+     * ekleyip IP izin listesini ve giriş deneme sınırını atlatabilirdi.
+     */
     public static function ip(): string
     {
-        if (Config::get('trust_proxy')) {
+        $remote = (string) ($_SERVER['REMOTE_ADDR'] ?? '0.0.0.0');
+        if (self::fromTrustedProxy($remote)) {
             $customHeader = Config::get('trust_proxy_header');
             if (is_string($customHeader) && $customHeader !== '') {
                 $val = trim((string) self::header($customHeader));
@@ -39,7 +45,31 @@ final class Request
                 }
             }
         }
-        return (string) ($_SERVER['REMOTE_ADDR'] ?? '0.0.0.0');
+        return $remote;
+    }
+
+    /**
+     * trust_proxy açık VE isteği gönderen adres trust_proxy_ips listesindeyse true.
+     * Liste boş bırakılırsa yalnızca loopback / özel ağ adresleri (aynı makinedeki veya
+     * LAN'daki ters proxy) güvenilir sayılır. Cloudflare gibi bir servisin arkasındaysanız
+     * kendi IP aralıklarını config'teki trust_proxy_ips listesine ekleyin.
+     */
+    private static function fromTrustedProxy(string $remote): bool
+    {
+        if (!Config::get('trust_proxy')) {
+            return false;
+        }
+        $configured = Config::get('trust_proxy_ips', []);
+        $entries = is_array($configured) ? array_values(array_filter($configured, 'is_string')) : [];
+        if (!$entries) {
+            $entries = ['127.0.0.0/8', '::1/128', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', 'fc00::/7'];
+        }
+        foreach ($entries as $entry) {
+            if (\M2\IpRules::matches($remote, $entry)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public static function isHttps(): bool
@@ -48,7 +78,7 @@ final class Request
         if (is_string($configured) && str_starts_with($configured, 'https://')) {
             return true;
         }
-        if (Config::get('trust_proxy')) {
+        if (self::fromTrustedProxy((string) ($_SERVER['REMOTE_ADDR'] ?? ''))) {
             $proto = strtolower((string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? ''));
             $cfVisitor = (string) ($_SERVER['HTTP_CF_VISITOR'] ?? '');
             if ($proto === 'https'

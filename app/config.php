@@ -20,6 +20,11 @@ return [
     // Only trust X-Forwarded-For / X-Forwarded-Proto when the panel sits behind your own proxy.
     'trust_proxy' => false,
     'trust_proxy_header' => null, // e.g. 'CF-Connecting-IP' or 'X-Forwarded-For'
+    // Which source addresses are actually your proxy. Proxy headers are read ONLY from these;
+    // otherwise anyone could spoof X-Forwarded-For and bypass the IP allowlist and login throttle.
+    // Empty list = loopback and private ranges only. Behind Cloudflare, add their ranges here
+    // (https://www.cloudflare.com/ips/), e.g. '173.245.48.0/20', '103.21.244.0/22', …
+    'trust_proxy_ips' => [],
 
     'session' => [
         'name' => 'M2SID',
@@ -42,6 +47,22 @@ return [
     'terminal' => [
         'max_seconds' => 1800,
         'max_concurrent' => 3,
+    ],
+
+    // Self-update (Settings → Güncellemeler). Packages are only ever fetched from these hosts,
+    // and are rejected unless their SHA-256 matches the checksum published with the release.
+    'updates' => [
+        'allowed_hosts' => [
+            'github.com',
+            'api.github.com',
+            'codeload.github.com',
+            'objects.githubusercontent.com',
+            'release-assets.githubusercontent.com',
+            'raw.githubusercontent.com',
+        ],
+        // true = apply a package even when no checksum is published. Leave false: it removes the
+        // only guarantee that the code you install is the code the release author built.
+        'allow_unverified' => false,
     ],
 
     // Central catalog (packages, security tools, build dependency maps). The panel works without

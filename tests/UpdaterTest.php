@@ -139,6 +139,35 @@ final class UpdaterTest extends TestCase
         }
     }
 
+    public function testUpdatePackageUrlsAreRestrictedToTrustedHosts(): void
+    {
+        // Yalnızca https ve izin verilen sunucular: keyfi kod yükleme / SSRF engeli
+        $this->assertSame(
+            'https://github.com/cyclonies/metin2-kontrol-paneli/releases/download/v1.0.2/panel.zip',
+            Updater::assertAllowedUrl('https://github.com/cyclonies/metin2-kontrol-paneli/releases/download/v1.0.2/panel.zip')
+        );
+        $this->assertSame(
+            'https://objects.githubusercontent.com/some/asset.zip',
+            Updater::assertAllowedUrl('https://objects.githubusercontent.com/some/asset.zip')
+        );
+
+        foreach ([
+            'http://github.com/evil/panel.zip',            // şifresiz
+            'https://evil.example.com/panel.zip',          // yabancı sunucu
+            'https://127.0.0.1/panel.zip',                 // iç ağ (SSRF)
+            'https://github.com.evil.example.com/x.zip',   // benzeri alan adı
+            'file:///etc/passwd',
+        ] as $bad) {
+            $threw = false;
+            try {
+                Updater::assertAllowedUrl($bad);
+            } catch (\RuntimeException) {
+                $threw = true;
+            }
+            $this->assertTrue($threw, "Reddedilmeliydi: $bad");
+        }
+    }
+
     public function testConnectionHandlesInvalidToken(): void
     {
         $res = Updater::testConnection(['token' => 'invalid_dummy_token_12345']);

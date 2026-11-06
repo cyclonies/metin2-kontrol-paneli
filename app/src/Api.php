@@ -801,7 +801,18 @@ final class Api
                 $i = $in();
                 $version = $i->str('version', 1, 32, 'Sürüm');
                 $downloadUrl = $i->has('download_url') ? $i->str('download_url', 5, 2000, 'İndirme URL') : null;
+                if ($downloadUrl !== null && $downloadUrl !== '') {
+                    // Keyfi adresten kod yüklenmesini (ve iç ağa istek atılmasını) engelle.
+                    try {
+                        Updater::assertAllowedUrl($downloadUrl);
+                    } catch (\RuntimeException $e) {
+                        throw ApiError::validation('download_url', $e->getMessage());
+                    }
+                }
                 $sha256 = $i->has('sha256') ? $i->str('sha256', 32, 128, 'SHA-256') : null;
+                if ($sha256 !== null && $sha256 !== '' && !preg_match('/^[a-f0-9]{64}$/i', trim($sha256))) {
+                    throw ApiError::validation('sha256', 'SHA-256 özeti 64 haneli onaltılık bir değer olmalı.');
+                }
                 return Updater::apply($version, $downloadUrl, $sha256, $u);
             }],
             'POST settings/updates/rollback' => ['perm' => 'settings.manage', 'fn' => function (array $u) use ($in) {

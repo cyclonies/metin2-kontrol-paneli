@@ -55,6 +55,11 @@ DirectoryIndex index.php
     Require all denied
 </FilesMatch>
 
+# Geliştirici / geçici betikler web'den asla çalıştırılamaz (betiklerin kendisi de CLI ile sınırlı).
+<FilesMatch "^(_devcli|run_ssh|upload_file|query_db|check_seyis|tmp_.*|test_.*|debug_.*)\.php$">
+    Require all denied
+</FilesMatch>
+
 <IfModule mod_headers.c>
     # Arama motorları: hiçbir yanıt (sayfa, resim, betik, API) dizine eklenemez
     Header always set X-Robots-Tag "noindex, nofollow, noarchive, nosnippet, noimageindex, notranslate"

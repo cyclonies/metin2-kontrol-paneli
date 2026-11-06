@@ -457,14 +457,74 @@ final class Updater
     }
 
     /**
-     * Ortama göre SSL sertifika doğrulamasını belirler (Windows yerel geliştirmede CA eksikliğinde fallback).
+     * Sertifika doğrulaması HER ZAMAN açıktır. Windows'ta sistemde CA deposu tanımlı olmadığında
+     * doğrulamayı kapatmak yerine projeyle birlikte gelen storage/cacert.pem paketi kullanılır;
+     * aksi halde güncelleme paketi araya giren biri tarafından değiştirilebilirdi (RCE).
      */
     private static function sslVerify(): bool
     {
-        if (PHP_OS_FAMILY === 'Windows' && empty(ini_get('curl.cainfo')) && empty(ini_get('openssl.cafile'))) {
-            return false;
-        }
         return true;
+    }
+
+    /** Doğrulama için kullanılacak CA paketi (sistemde tanımlı değilse projedeki kopya). */
+    private static function caBundle(): ?string
+    {
+        if (!empty(ini_get('curl.cainfo')) || !empty(ini_get('openssl.cafile'))) {
+            return null;
+        }
+        $bundled = dirname(__DIR__, 2) . '/storage/cacert.pem';
+        return is_file($bundled) ? $bundled : null;
+    }
+
+    /** Her curl isteğine uygulanan ortak TLS seçenekleri. */
+    private static function tlsOptions(): array
+    {
+        $opts = [
+            CURLOPT_SSL_VERIFYPEER => true,
+            CURLOPT_SSL_VERIFYHOST => 2,
+            CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
+            CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTPS,
+        ];
+        if (($ca = self::caBundle()) !== null) {
+            $opts[CURLOPT_CAINFO] = $ca;
+        }
+        return $opts;
+    }
+
+    /** Güncelleme paketlerinin indirilmesine izin verilen sunucular. */
+    public static function allowedHosts(): array
+    {
+        $configured = Config::get('updates.allowed_hosts', []);
+        $hosts = is_array($configured) ? array_values(array_filter($configured, 'is_string')) : [];
+        return $hosts ?: ['github.com', 'api.github.com', 'codeload.github.com',
+            'objects.githubusercontent.com', 'release-assets.githubusercontent.com', 'raw.githubusercontent.com'];
+    }
+
+    /**
+     * URL yalnızca https ve izin verilen sunuculardan biri olabilir. Böylece güncelleme
+     * uygulama yetkisi olan bir kullanıcı bile panele dışarıdan keyfi kod yükleyemez
+     * (ve sunucu iç ağa istek atmaya zorlanamaz — SSRF).
+     */
+    public static function assertAllowedUrl(string $url, string $what = 'İndirme adresi'): string
+    {
+        $parts = parse_url($url);
+        $scheme = strtolower((string) ($parts['scheme'] ?? ''));
+        $host = strtolower((string) ($parts['host'] ?? ''));
+        if ($scheme !== 'https' || $host === '') {
+            throw new RuntimeException("$what https:// ile başlamalı.");
+        }
+        if (!in_array($host, array_map('strtolower', self::allowedHosts()), true)) {
+            throw new RuntimeException("$what izin verilen sunucular dışında: {$host}. "
+                . 'İzinli liste: ' . implode(', ', self::allowedHosts()));
+        }
+        return $url;
+    }
+
+    /** Kimlik bilgisi (PAT) yalnızca GitHub'ın kendi API/web alan adlarına gönderilir. */
+    private static function tokenAllowedFor(string $url): bool
+    {
+        $host = strtolower((string) (parse_url($url, PHP_URL_HOST) ?? ''));
+        return in_array($host, ['api.github.com', 'github.com', 'codeload.github.com'], true);
     }
 
     /**
@@ -528,7 +588,7 @@ final class Updater
                 CURLOPT_HTTPHEADER => $headers,
                 CURLOPT_TIMEOUT => 15,
                 CURLOPT_FOLLOWLOCATION => true,
-                CURLOPT_SSL_VERIFYPEER => self::sslVerify(),
+                CURLOPT_SSL_VERIFYPEER => true,
                 CURLOPT_HEADERFUNCTION => function ($ch, $header) use (&$responseHeaders) {
                     $len = strlen($header);
                     $parts = explode(':', $header, 2);
@@ -538,6 +598,7 @@ final class Updater
                     return $len;
                 },
             ]);
+            curl_setopt_array($ch, self::tlsOptions());
 
             $body = curl_exec($ch);
             $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
@@ -592,8 +653,9 @@ final class Updater
                 CURLOPT_RETURNTRANSFER => true,
                 CURLOPT_HTTPHEADER => ['User-Agent: KontrolMerkezi-Updater/' . Brand::VERSION],
                 CURLOPT_TIMEOUT => 10,
-                CURLOPT_SSL_VERIFYPEER => self::sslVerify(),
+                CURLOPT_SSL_VERIFYPEER => true,
             ]);
+            curl_setopt_array($ch, self::tlsOptions());
             $rlBody = curl_exec($ch);
             curl_close($ch);
             $rlData = json_decode((string) $rlBody, true);
@@ -612,8 +674,9 @@ final class Updater
                 CURLOPT_HTTPHEADER => $headers,
                 CURLOPT_TIMEOUT => 15,
                 CURLOPT_FOLLOWLOCATION => true,
-                CURLOPT_SSL_VERIFYPEER => self::sslVerify(),
+                CURLOPT_SSL_VERIFYPEER => true,
             ]);
+            curl_setopt_array($repoCh, self::tlsOptions());
             $repoBody = curl_exec($repoCh);
             $repoStatus = curl_getinfo($repoCh, CURLINFO_HTTP_CODE);
             curl_close($repoCh);
@@ -717,8 +780,9 @@ final class Updater
             CURLOPT_HTTPHEADER => $headers,
             CURLOPT_TIMEOUT => 15,
             CURLOPT_FOLLOWLOCATION => true,
-            CURLOPT_SSL_VERIFYPEER => self::sslVerify(),
+            CURLOPT_SSL_VERIFYPEER => true,
         ]);
+        curl_setopt_array($ch, self::tlsOptions());
 
         $body = curl_exec($ch);
         $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
@@ -1050,42 +1114,99 @@ final class Updater
 
     /**
      * Uzak URL'den dosyayı indirir (GitHub token desteğiyle).
+     *
+     * Yönlendirmeler elle takip edilir: her adımda adres yeniden doğrulanır ve Authorization
+     * başlığı yalnızca GitHub'ın kendi alan adlarına gönderilir. (curl FOLLOWLOCATION ile
+     * özel başlıkları yönlendirilen sunucuya da taşır; GitHub varlık adresleri
+     * objects.githubusercontent.com'a yönlendiği için bu, kişisel erişim jetonunun
+     * sızması anlamına gelirdi.)
      */
     public static function download(string $url, string $destPath): void
     {
+        self::assertAllowedUrl($url);
         $token = (string) Settings::get('github_token');
-        $fp = fopen($destPath, 'w+');
-        if (!$fp) {
-            throw new RuntimeException("Hedef dosya açılamadı: {$destPath}");
+
+        for ($hop = 0; $hop < 6; $hop++) {
+            $fp = fopen($destPath, 'w+');
+            if (!$fp) {
+                throw new RuntimeException("Hedef dosya açılamadı: {$destPath}");
+            }
+
+            $headers = [
+                'User-Agent: KontrolMerkezi-Updater/' . Brand::VERSION,
+                'Accept: application/octet-stream',
+            ];
+            if ($token !== '' && self::tokenAllowedFor($url)) {
+                $headers[] = 'Authorization: Bearer ' . $token;
+            }
+
+            $ch = curl_init($url);
+            curl_setopt_array($ch, [
+                CURLOPT_FILE => $fp,
+                CURLOPT_HTTPHEADER => $headers,
+                CURLOPT_TIMEOUT => 300,
+                CURLOPT_FOLLOWLOCATION => false,
+            ]);
+            curl_setopt_array($ch, self::tlsOptions());
+
+            $success = curl_exec($ch);
+            $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            $location = (string) curl_getinfo($ch, CURLINFO_REDIRECT_URL);
+            $err = curl_error($ch);
+            curl_close($ch);
+            fclose($fp);
+
+            if ($status >= 300 && $status < 400 && $location !== '') {
+                // Göreli adresleri de mutlak hale getir, sonra yeniden doğrula.
+                if (!preg_match('~^https?://~i', $location)) {
+                    $base = parse_url($url);
+                    $location = 'https://' . ($base['host'] ?? '')
+                        . (str_starts_with($location, '/') ? '' : '/') . $location;
+                }
+                $url = self::assertAllowedUrl($location, 'Yönlendirilen indirme adresi');
+                continue;
+            }
+
+            if (!$success || $status < 200 || $status >= 300) {
+                @unlink($destPath);
+                throw new RuntimeException("İndirme başarısız (HTTP {$status}): " . ($err ?: 'Uzak sunucu yanıt vermedi'));
+            }
+            return;
         }
 
-        $headers = [
-            'User-Agent: KontrolMerkezi-Updater/' . Brand::VERSION,
-            'Accept: application/octet-stream',
-        ];
-        if ($token !== '') {
-            $headers[] = 'Authorization: Bearer ' . $token;
+        @unlink($destPath);
+        throw new RuntimeException('İndirme başarısız: çok fazla yönlendirme.');
+    }
+
+    /**
+     * Sürümle birlikte yayınlanan checksums dosyasını indirip ZIP'in SHA-256 özetini çıkarır.
+     * Panel, istemciden gelen özete güvenmek yerine bunu kendisi doğrular.
+     */
+    public static function fetchChecksum(string $checksumUrl, ?string $zipUrl = null): ?string
+    {
+        try {
+            $tmp = Config::storage('tmp/checksums_' . bin2hex(random_bytes(6)) . '.txt');
+            self::download($checksumUrl, $tmp);
+            $body = (string) @file_get_contents($tmp);
+            @unlink($tmp);
+        } catch (\Throwable $e) {
+            self::log('Checksum dosyası alınamadı: ' . $e->getMessage());
+            return null;
         }
 
-        $ch = curl_init($url);
-        curl_setopt_array($ch, [
-            CURLOPT_FILE => $fp,
-            CURLOPT_HTTPHEADER => $headers,
-            CURLOPT_TIMEOUT => 300,
-            CURLOPT_FOLLOWLOCATION => true,
-            CURLOPT_SSL_VERIFYPEER => self::sslVerify(),
-        ]);
-
-        $success = curl_exec($ch);
-        $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        $err = curl_error($ch);
-        curl_close($ch);
-        fclose($fp);
-
-        if (!$success || $status < 200 || $status >= 300) {
-            @unlink($destPath);
-            throw new RuntimeException("İndirme başarısız (HTTP {$status}): " . ($err ?: 'Uzak sunucu yanıt vermedi'));
+        $wanted = $zipUrl !== null ? basename((string) (parse_url($zipUrl, PHP_URL_PATH) ?? '')) : null;
+        $first = null;
+        foreach (preg_split('/\R/', trim($body)) ?: [] as $line) {
+            if (!preg_match('/\b([a-f0-9]{64})\b/i', $line, $m)) {
+                continue;
+            }
+            $hash = strtolower($m[1]);
+            $first ??= $hash;
+            if ($wanted !== null && $wanted !== '' && str_contains($line, $wanted)) {
+                return $hash;
+            }
         }
+        return $first;
     }
 
     /**
@@ -1200,6 +1321,7 @@ final class Updater
 
             // 5. Paketi İndir
             $token = (string) Settings::get('github_token');
+            $check = null;
             if ($downloadUrl === null || $downloadUrl === '' || ($token !== '' && str_contains($downloadUrl, 'releases/download/'))) {
                 $check = self::check(true);
                 $downloadUrl = $check['download_url'] ?? null;
@@ -1207,6 +1329,35 @@ final class Updater
                     throw new RuntimeException('İndirme URL adresi belirlenemedi.');
                 }
             }
+            // Adres yalnızca izin verilen sunuculardan olabilir (keyfi kod yükleme / SSRF).
+            self::assertAllowedUrl((string) $downloadUrl);
+
+            // Beklenen SHA-256: istemciden gelene güvenilmez, sürümle yayınlanan checksums
+            // dosyası panelin kendisi tarafından indirilip doğrulanır.
+            $expectedSha256 = is_string($expectedSha256) && preg_match('/^[a-f0-9]{64}$/i', trim($expectedSha256))
+                ? strtolower(trim($expectedSha256))
+                : null;
+            $check ??= self::check(true);
+            $published = !empty($check['checksum_url'])
+                ? self::fetchChecksum(self::assertAllowedUrl((string) $check['checksum_url'], 'Checksum adresi'), (string) $downloadUrl)
+                : null;
+            if ($published !== null) {
+                if ($expectedSha256 !== null && !hash_equals($published, $expectedSha256)) {
+                    throw new RuntimeException('Sürümle yayınlanan SHA-256 özeti istekte gönderilenle uyuşmuyor; güncelleme durduruldu.');
+                }
+                $expectedSha256 = $published;
+                self::log('Beklenen SHA-256 sürüm notlarından alındı: ' . $expectedSha256);
+            } elseif ($expectedSha256 === null) {
+                if (!Config::get('updates.allow_unverified', false)) {
+                    throw new RuntimeException(
+                        'Bu sürüm için yayınlanmış bir SHA-256 özeti bulunamadı, bu yüzden paket reddedildi. '
+                        . 'Sürüme checksums dosyası ekleyin veya bilinçli olarak config.php içinde '
+                        . "updates.allow_unverified ayarını açın."
+                    );
+                }
+                self::log('UYARI: paket özeti doğrulanmadan uygulanıyor (updates.allow_unverified açık).');
+            }
+
             self::log("Güncelleme paketi indiriliyor: {$downloadUrl}");
             self::download($downloadUrl, $pkgPath);
 
