@@ -811,8 +811,18 @@ final class Updater
             }
         }
 
-        // Eğer asset'lerde zip yoksa GitHub'ın oluşturduğu zipball'ı kullan
-        $downloadUrl = $zipAsset['browser_download_url'] ?? ($targetRelease['zipball_url'] ?? null);
+        // Eğer token tanımlı ise GitHub API asset URL'ini kullan (private repolarda browser_download_url 404 döner)
+        $downloadUrl = $token !== '' && !empty($zipAsset['url'])
+            ? (string) $zipAsset['url']
+            : ($zipAsset['browser_download_url'] ?? ($targetRelease['zipball_url'] ?? null));
+
+        $checksumUrl = $token !== '' && !empty($checksumAsset['url'])
+            ? (string) $checksumAsset['url']
+            : ($checksumAsset['browser_download_url'] ?? null);
+
+        $manifestUrl = $token !== '' && !empty($manifestAsset['url'])
+            ? (string) $manifestAsset['url']
+            : ($manifestAsset['browser_download_url'] ?? null);
 
         $result = [
             'configured' => true,
@@ -826,8 +836,8 @@ final class Updater
             'channel' => !empty($targetRelease['prerelease']) ? 'beta' : 'stable',
             'download_url' => $downloadUrl,
             'zip_size' => (int) ($zipAsset['size'] ?? 0),
-            'checksum_url' => $checksumAsset['browser_download_url'] ?? null,
-            'manifest_url' => $manifestAsset['browser_download_url'] ?? null,
+            'checksum_url' => $checksumUrl,
+            'manifest_url' => $manifestUrl,
             'checked_at' => time(),
         ];
 
@@ -1189,7 +1199,8 @@ final class Updater
             $backupArchive = self::backup();
 
             // 5. Paketi İndir
-            if ($downloadUrl === null || $downloadUrl === '') {
+            $token = (string) Settings::get('github_token');
+            if ($downloadUrl === null || $downloadUrl === '' || ($token !== '' && str_contains($downloadUrl, 'releases/download/'))) {
                 $check = self::check(true);
                 $downloadUrl = $check['download_url'] ?? null;
                 if (!$downloadUrl) {
@@ -1298,7 +1309,7 @@ final class Updater
 
             // 11. Başarı Kaydı
             self::recordHistory(Brand::VERSION, $targetVersion, 'success', $actorName, basename($backupArchive), null);
-            Audit::log('update_applied', "v{$targetVersion}", "Sürüm güncellendi (Eski: v" . Brand::VERSION . ")");
+            Audit::log('update_applied', $actor, "v{$targetVersion}", ['old_version' => Brand::VERSION]);
 
             self::log("=== CANLI GÜNCELLEME BAŞARIYLA TAMAMLANDI: v{$targetVersion} ===");
 
@@ -1324,7 +1335,7 @@ final class Updater
             }
 
             self::recordHistory(Brand::VERSION, $targetVersion, 'failed', $actorName, $backupArchive ? basename($backupArchive) : null, $e->getMessage());
-            Audit::log('update_failed', "v{$targetVersion}", $e->getMessage());
+            Audit::log('update_failed', $actor, "v{$targetVersion}", ['error' => $e->getMessage()]);
 
             throw $e;
         } finally {
@@ -1362,7 +1373,7 @@ final class Updater
             @touch($maintenanceFile);
             self::log("=== GERİ ALMA (ROLLBACK) BAŞLATILDI: {$cleanName} (Kullanıcı: {$actorName}) ===");
             self::rollbackInternal($fullPath, $actorName, 'Yönetici tarafından talep edilen geri yükleme');
-            Audit::log('update_rollback', $cleanName, "Yedekten geri yükleme tamamlandı");
+            Audit::log('update_rollback', $actor, $cleanName, ['note' => 'Yedekten geri yükleme tamamlandı']);
             self::log("=== GERİ ALMA BAŞARIYLA TAMAMLANDI ===");
             return [
                 'ok' => true,

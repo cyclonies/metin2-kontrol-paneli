@@ -93,6 +93,13 @@ final class Db
         return $v === false ? null : $v;
     }
 
+    public static function col(string $sql, array $params = []): array
+    {
+        $st = self::pdo()->prepare($sql);
+        $st->execute($params);
+        return $st->fetchAll(PDO::FETCH_COLUMN);
+    }
+
     public static function exec(string $sql, array $params = []): int
     {
         $st = self::pdo()->prepare($sql);
