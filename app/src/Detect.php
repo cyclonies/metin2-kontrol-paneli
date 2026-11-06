@@ -45,8 +45,16 @@ for d in \$search; do find "\$d" -maxdepth 7 \( -type f -o -type l \) -name conf
     printf '%s\t%s\n' "\$(dirname "\$f")" "\$p"
   fi
 done
+scripts=\$(for d in \$search; do find "\$d" -maxdepth 5 -type f \( -name 'start*.sh' -o -name 'baslat*.sh' -o -name 'close*.sh' -o -name 'stop*.sh' -o -name 'kapat*.sh' -o -name 'clear*.sh' -o -name 'clean*.sh' -o -name 'temizle*.sh' -o -name 'admin*.sh' -o -name 'yonetim*.sh' -o -name 'menu*.sh' -o -name 'admin_panel.py' \) 2>/dev/null; done | sort -u | head -n 120)
 echo @@SCRIPTS
-for d in \$search; do find "\$d" -maxdepth 5 -type f \( -name 'start*.sh' -o -name 'baslat*.sh' -o -name 'close*.sh' -o -name 'stop*.sh' -o -name 'kapat*.sh' -o -name 'clear*.sh' -o -name 'clean*.sh' -o -name 'temizle*.sh' -o -name 'admin_panel.py' \) 2>/dev/null; done | sort -u | head -n 120
+echo "\$scripts"
+echo @@MENUS
+echo "\$scripts" | grep -E '/(admin|yonetim|menu)[^/]*\.sh\$' | head -n 5 | while IFS= read -r f; do
+  [ -f "\$f" ] || continue
+  head -n 80 "\$f" 2>/dev/null | grep -i -E '(ba.{0,2}lat|start|kapat|durdur|stop|temizle|clear)' | grep -E '[0-9]' | head -n 25 | while IFS= read -r line; do
+    printf '%s\t%s\n' "\$f" "\$line"
+  done
+done
 echo @@RUNNING
 for p in \$(pgrep game 2>/dev/null) \$(pgrep -x db 2>/dev/null); do procstat -f "\$p" 2>/dev/null | awk '\$3 == "cwd" { print \$NF }'; done | sort -u
 echo @@END
@@ -76,6 +84,7 @@ SH;
         }
         $running = $sec['RUNNING'] ?? [];
         $scripts = array_values(array_filter($sec['SCRIPTS'] ?? [], static fn($s) => !preg_match(self::SKIP_RE, $s)));
+        $menus = self::parseMenus($sec['MENUS'] ?? []);
 
         if (!$cores) {
             return [
@@ -121,7 +130,7 @@ SH;
                 $srv = $srvGuess;
             }
             $runningHere = count(array_filter($list, static fn($c) => in_array($c['path'], $running, true)));
-            $candidates[] = ['srv' => $srv, 'cores' => $list, 'running' => $runningHere, 'root' => self::rootFor($srv, $scripts), 'scripts' => $scripts];
+            $candidates[] = ['srv' => $srv, 'cores' => $list, 'running' => $runningHere, 'root' => self::rootFor($srv, $scripts), 'scripts' => $scripts, 'menus' => $menus];
         }
         usort($candidates, static fn($a, $b) => [$b['running'], count($b['cores'])] <=> [$a['running'], count($a['cores'])]);
         $candidates = array_slice($candidates, 0, self::MAX_CANDIDATES);
@@ -269,6 +278,25 @@ SH;
             if ($start) $startCmd = "cd {root} && sh $start";
             if ($stop) $stopCmd = "cd {root} && sh $stop";
             if ($clear) $clearCmd = "cd {root} && sh $clear";
+
+            // Ayrı betik yoksa menü tarzı yönetim betiğini kullan: "sh admin.sh 1 / 2 / 3"
+            foreach (($cand['menus'] ?? []) as $file => $actions) {
+                $dir = dirname($file);
+                if ($dir !== $root && !str_starts_with($root, $dir . '/')) {
+                    continue;   // bu kurulumla ilgisi yok
+                }
+                $menuRel = $rel($dir, $root, '{root}');
+                $name = basename($file);
+                if ($startCmd === null && isset($actions['start'])) {
+                    $startCmd = "cd $menuRel && sh $name {$actions['start']}";
+                }
+                if ($stopCmd === null && isset($actions['stop'])) {
+                    $stopCmd = "cd $menuRel && sh $name {$actions['stop']}";
+                }
+                if ($clearCmd === null && isset($actions['clear'])) {
+                    $clearCmd = "cd $menuRel && sh $name {$actions['clear']}";
+                }
+            }
         }
 
         $profile = array_filter([
@@ -303,6 +331,51 @@ SH;
             ],
             'profile' => $profile,
         ];
+    }
+
+    /**
+     * Menü tarzı yönetim betiklerini ("1 - Sunucuyu başlat", "[3] Logları temizle") okuyup
+     * hangi numaranın hangi işlemi yaptığını çıkarır.
+     *
+     * Bu düzen bu ekosistemde çok yaygın: tek bir admin.sh dosyası sayı parametresiyle
+     * başlatma, kapatma ve temizleme yapar. Eskiden yalnızca start.sh/close.sh/clear.sh gibi
+     * ayrı dosyalar aranıyordu, bu yüzden böyle kurulumlarda ne betik ne de komutlar
+     * algılanabiliyordu.
+     *
+     * @param string[] $lines "dosya yolu<TAB>menü satırı" biçiminde satırlar
+     * @return array<string, array{start?: int, stop?: int, clear?: int}>
+     */
+    public static function parseMenus(array $lines): array
+    {
+        $out = [];
+        foreach ($lines as $raw) {
+            [$file, $text] = array_pad(explode("\t", $raw, 2), 2, '');
+            if ($file === '' || $text === '') {
+                continue;
+            }
+            // Bir satırda birden çok seçenek olabilir: "[1] Başlat   [5] Yedek"
+            if (!preg_match_all('/\[?(\d{1,2})\]?\s*[-).:]?\s*([^\[\]]{3,60})/u', $text, $m, PREG_SET_ORDER)) {
+                continue;
+            }
+            foreach ($m as $hit) {
+                $num = (int) $hit[1];
+                $label = mb_strtolower(trim($hit[2]), 'UTF-8');
+                if ($num <= 0) {
+                    continue;
+                }
+                $action = match (true) {
+                    (bool) preg_match('/(başlat|baslat|start)/u', $label) => 'start',
+                    (bool) preg_match('/(kapat|durdur|stop)/u', $label) => 'stop',
+                    (bool) preg_match('/(temizle|clear|clean)/u', $label) => 'clear',
+                    default => null,
+                };
+                // Aynı işlem için ilk görülen numara geçerlidir (menü sırası).
+                if ($action !== null && !isset($out[$file][$action])) {
+                    $out[$file][$action] = $num;
+                }
+            }
+        }
+        return $out;
     }
 
     private static function rootFor(string $srv, array $scripts): string
