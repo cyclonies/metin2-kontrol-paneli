@@ -317,6 +317,14 @@ final class Faz2Test extends TestCase
         $this->assertStringContainsString('clear.sh', $cmd, 'son care olarak varsayilan da zincirde kalmali');
         $this->assertStringContainsString('/usr/home', $cmd);
 
+        // Yonetim betigi kok dizinin bir ustunde olabilir (root=/usr/home/main, admin.sh=/usr/home)
+        $nested = \M2\Profile::normalize(['root' => '/usr/home/main'], false);
+        $nestedCmd = Control::clearCommand($nested);
+        $this->assertStringContainsString("'/usr/home/main/admin.sh'", $nestedCmd);
+        $this->assertStringContainsString("'/usr/home/admin.sh'", $nestedCmd, 'ust dizindeki admin.sh de aranmali');
+        // Hicbiri yoksa nerelere bakildigi mesajda yazmali
+        $this->assertStringContainsString('Bakilan yerler', $nestedCmd);
+
         // Operatör kendi komutunu yazdıysa zincir devreye girmez
         $custom = \M2\Profile::normalize(['root' => '/usr/home', 'clear' => 'cd {root} && sh benim_temizlik.sh'], false);
         $this->assertSame('cd /usr/home && sh benim_temizlik.sh', Control::clearCommand($custom));

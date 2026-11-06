@@ -122,11 +122,32 @@ final class Control
         }
 
         $root = Profile::get('root', $p);
-        return 'if [ -f ' . Ssh::q($root . '/main/admin_panel.py') . ' ]; then cd ' . Ssh::q($root . '/main') . ' && python3 admin_panel.py 33; '
-            . 'elif [ -f ' . Ssh::q($root . '/admin.sh') . ' ]; then cd ' . Ssh::q($root) . ' && sh admin.sh 3; '
+
+        /*
+         * Yaygın bir kurulumda yönetim betiği kök dizinin BİR ÜSTÜNDE durur
+         * (ör. root = /usr/home/main iken admin.sh = /usr/home/admin.sh), bu yüzden
+         * üst dizine de bakılır.
+         */
+        $parent = dirname($root);
+        $searched = [$root . '/main/admin_panel.py', $root . '/admin.sh'];
+
+        $chain = 'if [ -f ' . Ssh::q($root . '/main/admin_panel.py') . ' ]; then cd ' . Ssh::q($root . '/main') . ' && python3 admin_panel.py 33; '
+            . 'elif [ -f ' . Ssh::q($root . '/admin.sh') . ' ]; then cd ' . Ssh::q($root) . ' && sh admin.sh 3; ';
+
+        if ($parent !== $root && $parent !== '' && $parent !== '/' && $parent !== '.') {
+            $chain .= 'elif [ -f ' . Ssh::q($parent . '/admin.sh') . ' ]; then cd ' . Ssh::q($parent) . ' && sh admin.sh 3; ';
+            $searched[] = $parent . '/admin.sh';
+        }
+
+        $searched[] = $root . '/clear.py';
+        $searched[] = $root . '/clear.sh';
+
+        return $chain
             . 'elif [ -f ' . Ssh::q($root . '/clear.py') . ' ]; then cd ' . Ssh::q($root) . ' && python3 clear.py; '
             . 'elif [ -f ' . Ssh::q($root . '/clear.sh') . ' ]; then ' . $configured . '; '
-            . 'else echo "Temizleme betigi bulunamadi: admin.sh, clear.sh veya clear.py yok. Ayarlar > Profil bolumunden komutu elle girin."; exit 127; fi';
+            . 'else echo ' . Ssh::q('Temizleme betigi bulunamadi. Bakilan yerler: ' . implode(', ', $searched)
+                . ' -- Ayarlar > Profil bolumunden temizleme komutunu elle girin (or. cd /usr/home && sh admin.sh 3).')
+            . '; exit 127; fi';
     }
 
     /**
