@@ -33,6 +33,24 @@ final class Terminal
 
     public static function open(array $user, int $tab, int $cols, int $rows): array
     {
+        /*
+         * PHP'nin yerleşik geliştirme sunucusu (php -S) tek iş parçacığıdır: uzun ömürlü
+         * terminal akışı tek işçiyi tutar, bu sırada gelen hiçbir istek (input, boyut, durum)
+         * işlenemez ve ekran "Sunucuya bağlanılıyor..." durumunda asılı kalır. Linux'ta
+         * PHP_CLI_SERVER_WORKERS ile çoklu işçi açılabilir, Windows'ta bu da desteklenmez.
+         * Sessizce beklemek yerine durumu açıkça söyle.
+         */
+        if (PHP_SAPI === 'cli-server' && (int) (getenv('PHP_CLI_SERVER_WORKERS') ?: 1) < 2) {
+            throw new ApiError(
+                'Canlı terminal, PHP\'nin yerleşik geliştirme sunucusunda (php -S) çalışmaz: '
+                . 'bu sunucu aynı anda tek istek işler, terminal akışı açıkken diğer istekler sıraya girer. '
+                . 'Paneli Apache veya nginx altında çalıştırın; Linux/macOS\'te geçici çözüm olarak '
+                . 'PHP_CLI_SERVER_WORKERS=4 ile başlatabilirsiniz (Windows\'ta desteklenmez).',
+                501,
+                'terminal_needs_real_server'
+            );
+        }
+
         if (random_int(1, 100) === 1) {
             Storage::cleanTmp();
         }
