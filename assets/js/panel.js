@@ -7192,7 +7192,16 @@ async loadCrashes() {
         }
         if (notesBox) notesBox.hidden = false;
         if ($('#upd-release-title')) $('#upd-release-title').textContent = c.name || ('Sürüm v' + latestVer);
-        if ($('#upd-release-date')) $('#upd-release-date').textContent = c.published_at ? 'Yayınlanma: ' + new Date(c.published_at).toLocaleString('tr-TR') : '';
+        if ($('#upd-release-date')) {
+          if (c.published_at) {
+            const d = new Date(c.published_at);
+            const pad = n => String(n).padStart(2, '0');
+            const dStr = !isNaN(d.getTime()) ? `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}` : c.published_at;
+            $('#upd-release-date').textContent = 'Yayınlanma: ' + dStr;
+          } else {
+            $('#upd-release-date').textContent = '';
+          }
+        }
         if ($('#upd-release-body')) $('#upd-release-body').textContent = c.body || 'Sürüm notu girilmemiş.';
 
         if (distChangelog && c.body) {

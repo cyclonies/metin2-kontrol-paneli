@@ -2432,7 +2432,7 @@ $e = [Page::class, 'e'];
                       <span class="badge badge--success">Kararlı</span>
                     </div>
                     <div class="muted sm" style="line-height:1.6;">
-                      <div>Yayınlanma: <strong id="upd-detail-date">2026-10-25</strong></div>
+                      <div>Yayınlanma: <strong id="upd-detail-date">25/10/2026</strong></div>
                       <div>Paket İmzası: <code class="mono" style="font-size:11px;" id="upd-detail-sha">sha256:d8a2...3f1c</code></div>
                       <div>Kaynak: <span id="upd-detail-source">GitHub Releases</span></div>
                     </div>
