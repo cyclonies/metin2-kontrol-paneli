@@ -7143,6 +7143,7 @@ async loadCrashes() {
       const step1Num = $('#step-1-num');
       const step2Num = $('#step-2-num');
       const step3Num = $('#step-3-num');
+      const step4Num = $('#step-4-num');
 
       if (!badge || !latestVerEl || !applyBtn) return;
 
@@ -7181,6 +7182,8 @@ async loadCrashes() {
       if (connSub) connSub.textContent = 'api.github.com • Aktif';
 
       if (c.has_update) {
+        if ($('#upd-action-status-text')) $('#upd-action-status-text').textContent = 'Yeni bir güncelleme mevcut.';
+        if ($('#upd-action-status-desc')) $('#upd-action-status-desc').textContent = `v${latestVer} sürümünü yükleyerek en yeni özelliklere ve iyileştirmelere erişebilirsiniz.`;
         latestVerEl.style.color = 'var(--accent)';
         badge.className = 'badge badge--warning';
         badge.textContent = 'Yeni Sürüm Var (v' + latestVer + ')';
@@ -7213,10 +7216,13 @@ async loadCrashes() {
         if (distHash && c.asset_sha256) distHash.textContent = c.asset_sha256;
         if (distMeta) distMeta.textContent = 'Yeni paket hazır • Doğrulandı';
 
-        if (step1Num) { step1Num.className = 'process-step-num done'; step1Num.textContent = '✓'; }
-        if (step2Num) { step2Num.className = 'process-step-num pending'; step2Num.textContent = '2'; }
+        if (step1Num) { step1Num.className = 'process-step-num waiting'; step1Num.textContent = '1'; }
+        if (step2Num) { step2Num.className = 'process-step-num waiting'; step2Num.textContent = '2'; }
         if (step3Num) { step3Num.className = 'process-step-num waiting'; step3Num.textContent = '3'; }
+        if (step4Num) { step4Num.className = 'process-step-num waiting'; step4Num.textContent = '4'; }
       } else {
+        if ($('#upd-action-status-text')) $('#upd-action-status-text').textContent = 'Sisteminiz en son sürüme sahip.';
+        if ($('#upd-action-status-desc')) $('#upd-action-status-desc').textContent = 'Tüm modüller kararlı kanaldaki son sürümle senkronize çalışıyor.';
         latestVerEl.style.color = 'var(--success)';
         badge.className = 'badge badge--success';
         badge.textContent = 'Sistem Güncel';
@@ -7232,6 +7238,7 @@ async loadCrashes() {
         if (step1Num) { step1Num.className = 'process-step-num done'; step1Num.textContent = '✓'; }
         if (step2Num) { step2Num.className = 'process-step-num done'; step2Num.textContent = '✓'; }
         if (step3Num) { step3Num.className = 'process-step-num done'; step3Num.textContent = '✓'; }
+        if (step4Num) { step4Num.className = 'process-step-num done'; step4Num.textContent = '✓'; }
       }
     },
     async loadIntegratedBackups() {

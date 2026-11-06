@@ -2432,7 +2432,7 @@ $e = [Page::class, 'e'];
                       <span class="badge badge--success">Kararlı</span>
                     </div>
                     <div class="muted sm" style="line-height:1.6;">
-                      <div>Yayınlanma: <strong id="upd-detail-date">25/10/2026</strong></div>
+                      <div>Yayınlanma: <strong id="upd-detail-date">06/11/2026</strong></div>
                       <div>Paket İmzası: <code class="mono" style="font-size:11px;" id="upd-detail-sha">sha256:d8a2...3f1c</code></div>
                       <div>Kaynak: <span id="upd-detail-source">GitHub Releases</span></div>
                     </div>
@@ -2443,19 +2443,19 @@ $e = [Page::class, 'e'];
                     <div style="font-size:12px;color:var(--muted);margin-bottom:10px;">Otomatik Güncelleme Adımları</div>
                     <div class="process-steps">
                       <div class="process-step">
-                        <span class="process-step-num done"><i data-i="check"></i></span>
+                        <span class="process-step-num done" id="step-1-num"><i data-i="check"></i></span>
                         <div class="process-step-text"><strong>1. Otomatik Yedekleme</strong><small>Kod ve veritabanı yedeği</small></div>
                       </div>
                       <div class="process-step">
-                        <span class="process-step-num done"><i data-i="check"></i></span>
+                        <span class="process-step-num done" id="step-2-num"><i data-i="check"></i></span>
                         <div class="process-step-text"><strong>2. SHA-256 Doğrulama</strong><small>Paket bütünlük kontrolü</small></div>
                       </div>
                       <div class="process-step">
-                        <span class="process-step-num pending"><i data-i="activity"></i></span>
+                        <span class="process-step-num done" id="step-3-num"><i data-i="check"></i></span>
                         <div class="process-step-text"><strong>3. Atomik Dosya Güncellemesi</strong><small>Kesintisiz dosya yerleşimi</small></div>
                       </div>
                       <div class="process-step">
-                        <span class="process-step-num waiting">4</span>
+                        <span class="process-step-num done" id="step-4-num"><i data-i="check"></i></span>
                         <div class="process-step-text"><strong>4. Veritabanı Geçişi</strong><small>Migration ve cache temizliği</small></div>
                       </div>
                     </div>
@@ -2468,7 +2468,7 @@ $e = [Page::class, 'e'];
                       <div id="upd-action-status-text" style="font-size:14px;font-weight:600;color:var(--text);margin-bottom:10px;">
                         Sisteminiz en son sürüme sahip.
                       </div>
-                      <p class="muted sm" style="line-height:1.5;">
+                      <p class="muted sm" id="upd-action-status-desc" style="line-height:1.5;">
                         Tüm modüller kararlı kanaldaki son sürümle senkronize çalışıyor.
                       </p>
                     </div>

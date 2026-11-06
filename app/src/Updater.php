@@ -953,7 +953,7 @@ final class Updater
      */
     public static function dumpDatabase(): string
     {
-        $tables = Db::col("SHOW TABLES");
+        $tables = method_exists(Db::class, 'col') ? Db::col("SHOW TABLES") : Db::pdo()->query("SHOW TABLES")->fetchAll(\PDO::FETCH_COLUMN);
         $out = "-- Kontrol Merkezi Otomatik Güncelleme Veritabanı Yedeği\n";
         $out .= "-- Tarih: " . date('Y-m-d H:i:s') . "\n";
         $out .= "SET FOREIGN_KEY_CHECKS=0;\n\n";
