@@ -135,13 +135,36 @@ final class Control
     public static function coreStopCommand(array $core): string
     {
         $dir = Ssh::q($core['path']);
-        $coreBin = $core['bin'];
         $coreName = $core['name'];
-        return "if [ -f $dir/pid ]; then kill -INT \"\$(cat $dir/pid)\"; "
-            . "elif pgrep -f " . Ssh::q($coreBin) . " >/dev/null 2>&1; then pkill -INT -f " . Ssh::q($coreBin) . "; "
-            . "elif pgrep -f " . Ssh::q($coreName) . " >/dev/null 2>&1; then pkill -INT -f " . Ssh::q($coreName) . "; "
-            . ($core['port'] ? "elif sockstat -46l -P tcp -p {$core['port']} | awk 'NR==2{print \$3}' | grep -E '^[0-9]+$' >/dev/null; then kill -INT \"\$(sockstat -46l -P tcp -p {$core['port']} | awk 'NR==2{print \$3}')\"; " : "")
-            . "else echo 'Süreç zaten durmuş'; fi";
+        $port = $core['port'] ?? null;
+
+        /*
+         * Çekirdekler "./vrunner --daemon --file=game" ile başlatılıyor ve vrunner bir
+         * süpervizördür: çocuğu ölünce saniyeler içinde yenisini başlatır. Yalnızca oyun
+         * sürecine SIGINT göndermek bu yüzden kanalı kapatmıyordu; panelde kapalı görünen
+         * çekirdek birkaç saniye sonra yeniden "çalışıyor" oluyordu.
+         *
+         * Bu yüzden sıra şudur: önce oyun sürecinin EBEVEYNİ olan vrunner durdurulur
+         * (yalnızca komut adı gerçekten vrunner ise), sonra çekirdeğe SIGINT gönderilir ki
+         * kaydını yazıp düzgün kapansın. Süreç kimliği önce pid dosyasından, yoksa dinlenen
+         * porttan, o da yoksa süreç adından bulunur.
+         */
+        $find = '_pid=""; '
+            . "if [ -f $dir/pid ]; then _pid=\$(cat $dir/pid 2>/dev/null); fi; "
+            . ($port ? "if [ -z \"\$_pid\" ]; then _pid=\$(sockstat -46l -P tcp -p {$port} 2>/dev/null | awk 'NR==2{print \$3}'); fi; " : '')
+            // NOT: "pgrep -f game" gibi geniş bir arama bilerek yok: tüm kanalların süreci
+            // aynı ada sahip olduğu için yanlış kanalı kapatma riski taşır.
+            ;
+
+        $stopParent = '_vr=$(ps -o ppid= -p "$_pid" 2>/dev/null | tr -d " "); '
+            . 'if [ -n "$_vr" ] && [ "$_vr" -gt 1 ] 2>/dev/null; then '
+            . 'case "$(ps -o comm= -p "$_vr" 2>/dev/null)" in *vrunner*) kill -TERM "$_vr" 2>/dev/null || true ;; esac; fi; ';
+
+        return $find
+            . 'if [ -n "$_pid" ] && kill -0 "$_pid" 2>/dev/null; then '
+            . $stopParent
+            . 'kill -INT "$_pid" 2>/dev/null || true; '
+            . 'else pkill -INT -f ' . Ssh::q($coreName) . ' 2>/dev/null || echo "Surec zaten durmus"; fi';
     }
 
     /**

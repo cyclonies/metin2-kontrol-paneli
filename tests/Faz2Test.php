@@ -235,6 +235,31 @@ final class Faz2Test extends TestCase
     }
 
     /**
+     * 3b) Kapatma komutu önce vrunner süpervizörünü durdurur; yoksa çekirdek saniyeler
+     *     içinde yeniden doğuyordu (kanal bir türlü kapanmıyordu).
+     */
+    public function testCoreStopCommandStopsVrunnerSupervisorFirst(): void
+    {
+        $core = ['name' => 'channels_channel3_core1', 'path' => '/usr/home/main/channels/channel3/core1', 'bin' => 'game', 'port' => 30301, 'kind' => 'game', 'rel' => 'channel3/core1'];
+        $cmd = Control::coreStopCommand($core);
+
+        // Ebeveyn süreç bulunup yalnızca gerçekten vrunner ise durduruluyor
+        $this->assertStringContainsString('ps -o ppid=', $cmd);
+        $this->assertStringContainsString('vrunner', $cmd);
+        $this->assertStringContainsString('kill -TERM', $cmd);
+
+        // Çekirdeğin kendisi hâlâ SIGINT ile kapanıyor (kaydını yazsın diye)
+        $this->assertStringContainsString('kill -INT', $cmd);
+        $this->assertStringNotContainsString('kill -9', $cmd);
+
+        // Süreç kimliği pid dosyasından veya porttan bulunur; tüm kanallarda ortak olan
+        // "game" adıyla geniş arama yapılmaz (yanlış kanalı kapatma riski).
+        $this->assertStringContainsString('/pid', $cmd);
+        $this->assertStringContainsString('30301', $cmd);
+        $this->assertStringNotContainsString('pgrep', $cmd);
+    }
+
+    /**
      * 4b) Kapatma işareti kalıcıdır, kapalı kanal closedChannels ile raporlanır ve açıkça
      *     başlatılınca işaret silinir. (Restart sonrası kanalların geri açılması bu yüzdendi.)
      */
