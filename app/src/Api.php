@@ -895,6 +895,16 @@ final class Api
                     throw new ApiError($e->getMessage(), 400);
                 }
             }],
+            'POST autopack/upload-zip' => ['perm' => 'settings.manage', 'fn' => function (array $u) {
+                if (empty($_FILES['file'])) {
+                    throw new ApiError("Lütfen bir ZIP arşivi seçin.", 400);
+                }
+                try {
+                    return AutoPack::extractZipToStaging($_FILES['file']);
+                } catch (\RuntimeException $e) {
+                    throw new ApiError($e->getMessage(), 400);
+                }
+            }],
             'POST autopack/settings' => ['perm' => 'settings.manage', 'fn' => function (array $u) use ($in) {
                 $i = $in();
                 $patchUrl = null;

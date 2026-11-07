@@ -230,12 +230,12 @@ final class AutoPack
     public static function getClientPath(): string
     {
         $state = self::getState();
-        if (!empty($state['client_path']) && is_dir($state['client_path'])) {
+        if (!empty($state['client_path'])) {
             return (string) $state['client_path'];
         }
         try {
             $saved = trim((string) Settings::get('autopack_client_path'));
-            if ($saved !== '' && is_dir($saved)) {
+            if ($saved !== '') {
                 return $saved;
             }
         } catch (\Throwable) {}
@@ -246,6 +246,53 @@ final class AutoPack
         }
 
         return '';
+    }
+
+    /**
+     * Kullanıcının yüklediği .zip arşivini güvenli şekilde Staging klasörüne açar.
+     */
+    public static function extractZipToStaging(array $file): array
+    {
+        self::initDirectories();
+        $tmp = $file['tmp_name'] ?? '';
+        $err = $file['error'] ?? UPLOAD_ERR_NO_FILE;
+        if ($err !== UPLOAD_ERR_OK || !is_uploaded_file($tmp)) {
+            throw new RuntimeException("Dosya yüklenirken hata oluştu.");
+        }
+
+        $zip = new \ZipArchive();
+        if ($zip->open($tmp) !== true) {
+            throw new RuntimeException("Geçersiz veya bozuk ZIP arşivi.");
+        }
+
+        $stagingDir = Config::storage(self::STAGING_DIR);
+        $extracted = 0;
+        for ($i = 0; $i < $zip->numFiles; $i++) {
+            $name = $zip->getNameIndex($i);
+            // ZipSlip güvenlik koruması
+            if (str_contains($name, '..') || str_starts_with($name, '/') || str_starts_with($name, '\\')) {
+                continue;
+            }
+            if (str_ends_with($name, '/')) {
+                @mkdir($stagingDir . '/' . $name, 0755, true);
+                continue;
+            }
+            $stream = $zip->getStream($name);
+            if ($stream) {
+                $targetFile = $stagingDir . '/' . $name;
+                @mkdir(dirname($targetFile), 0755, true);
+                file_put_contents($targetFile, stream_get_contents($stream));
+                fclose($stream);
+                $extracted++;
+            }
+        }
+        $zip->close();
+
+        return [
+            'ok' => true,
+            'extracted_count' => $extracted,
+            'message' => "ZIP arşivi başarıyla Staging dizinine açıldı ({$extracted} dosya).",
+        ];
     }
 
     /**

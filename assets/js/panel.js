@@ -6917,6 +6917,7 @@ async loadCrashes() {
       // Actions
       $('#autopack-btn-scan')?.addEventListener('click', () => this.scanStaging());
       $('#autopack-btn-sync')?.addEventListener('click', () => this.syncClient());
+      $('#autopack-file-zip')?.addEventListener('change', e => this.uploadZip(e));
       $('#autopack-btn-publish')?.addEventListener('click', () => this.openPublishModal());
       $('#autopack-publish-close')?.addEventListener('click', () => $('#autopack-publish-modal')?.close());
       $('#autopack-publish-cancel')?.addEventListener('click', () => $('#autopack-publish-modal')?.close());
@@ -7153,6 +7154,29 @@ async loadCrashes() {
           }
         } catch (err) {
           fail(err, 'Senkronizasyon Hatası');
+        }
+      });
+    },
+
+    async uploadZip(e) {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const formData = new FormData();
+      formData.append('file', file);
+      const lbl = $('#autopack-btn-upload-zip-lbl');
+      await withLoading(lbl, async () => {
+        try {
+          const res = await Api.upload('autopack/upload-zip', formData);
+          if (res.ok) {
+            toast(res.message || 'ZIP arşivi Staging dizinine açıldı.', { type: 'success' });
+            await this.loadStatus();
+          } else {
+            toast(res.error || 'ZIP yüklenemedi.', { type: 'error' });
+          }
+        } catch (err) {
+          fail(err, 'ZIP Yükleme Hatası');
+        } finally {
+          e.target.value = '';
         }
       });
     },
@@ -7585,7 +7609,18 @@ async loadCrashes() {
       // 3. OFFICIAL METIN2 CLASSIC (1202 x 702 standard)
       return `<!DOCTYPE html><html lang="tr" dir="ltr"><head><meta charset="UTF-8"><style>
         * { box-sizing: border-box; }
-        html, body { overflow: hidden; margin: 0; padding: 0; width: 100%; height: 100vh; background: #000 url('${arkaImg}') no-repeat center top; font-family: 'Segoe UI', Tahoma, Arial, sans-serif; user-select: none; }
+        html, body {
+          overflow: hidden;
+          margin: 0;
+          padding: 0;
+          width: 100%;
+          height: 100%;
+          min-height: 548px;
+          background: #0c0704 url('${arkaImg}') no-repeat center top;
+          background-size: cover;
+          font-family: 'Segoe UI', Tahoma, Arial, sans-serif;
+          user-select: none;
+        }
         #content_wrapper { width: 1057px; height: 548px; margin: 0 auto; position: relative; }
         #logo_wrapper { padding-top: 6px; }
         .navi li { display: inline; list-style-type: none; margin: 0 15px 0 0; }
@@ -7595,19 +7630,19 @@ async loadCrashes() {
         #navi_wrapper1 li { font-size: 20px; }
         #navi_wrapper2 { width: 584px; float: left; margin-top: 4px; }
         #navi_wrapper2 li { font-size: 14px; }
-        #navi2 img { position: relative; top: 3px; border: 0; vertical-align: middle; }
+        #navi2 img { position: relative; top: 2px; border: 0; vertical-align: middle; }
         .clearfix:after { content: "."; clear: both; display: block; visibility: hidden; height: 0; }
-        .panel_wrapper { position: relative; text-align: center; width: 100%; margin-top: 20px; }
-        .panel_wrapper ul { margin: 0; padding: 0; list-style: none; display: flex; gap: 12px; justify-content: center; }
-        .panel_wrapper ul li.panel { height: 309px; list-style-type: none; overflow: hidden; border: 1px solid #716c5a; padding: 2px; background: #0c0602; position: relative; box-shadow: 0 4px 15px rgba(0,0,0,0.8); }
-        .panel_wrapper ul li.panel img { display: block; object-fit: cover; }
+        .panel_wrapper { position: relative; text-align: center; width: 100%; margin-top: 18px; clear: both; }
+        .panel_wrapper ul { margin: 0 auto; padding: 0; list-style: none; display: flex; gap: 12px; justify-content: center; width: 1035px; }
+        .panel_wrapper ul li.panel { float: left; display: inline-block; height: 309px; list-style-type: none; overflow: hidden; border: 1px solid #716c5a; padding: 2px; background: #0c0602; position: relative; box-shadow: 0 4px 15px rgba(0,0,0,0.8); }
+        .panel_wrapper ul li.panel img { display: block; width: 100%; height: 100%; object-fit: cover; }
         .panel_wrapper .caption { background: rgba(0,0,0,0.72); bottom: 0; left: 0; right: 0; padding: 12px 18px 16px; position: absolute; height: 115px; text-align: center; box-sizing: border-box; }
         .caption h3 { text-transform: uppercase; color: #fff; font-size: 15px; margin: 0 0 6px; font-weight: 800; letter-spacing: 0.5px; text-shadow: 1px 1px 2px #000; }
         .caption p { color: #eaeaea; font-size: 12px; line-height: 1.45; margin: 0; }
       </style></head><body>
         <div id="content_wrapper">
           <div id="logo_wrapper">
-            <img src="${logoImg}" alt="${sName}" width="400" height="96">
+            <img src="${logoImg}" alt="${sName}" width="400" height="96" style="object-fit:contain;">
           </div>
           <div id="navi_wrapper1">
             <ul id="navi1" class="navi">
@@ -7623,8 +7658,8 @@ async loadCrashes() {
                 <li><a href="${esc(lnk.wiki || '#')}" target="_blank">WİKİ</a></li>
                 <li><a href="${esc(lnk.support || '#')}" target="_blank">DESTEK</a></li>
                 <li><a href="${esc(lnk.blog || '#')}" target="_blank">BLOG</a></li>
-                <li><a href="${esc(lnk.youtube || '#')}" target="_blank">YOUTUBE <img src="/patch/patch/images/you.png" alt="YOUTUBE" width="15" height="15"></a></li>
-                <li><a href="${esc(lnk.facebook || '#')}" target="_blank">FACEBOOK <img src="/patch/patch/images/face.png" alt="FACEBOOK" width="15" height="15"></a></li>
+                <li><a href="${esc(lnk.youtube || '#')}" target="_blank">YOUTUBE <img src="/patch/patch/images/you.png" alt="" width="15" height="15"></a></li>
+                <li><a href="${esc(lnk.facebook || '#')}" target="_blank">FACEBOOK <img src="/patch/patch/images/face.png" alt="" width="15" height="15"></a></li>
               </ul>
             </div>
           </div>
