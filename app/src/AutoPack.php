@@ -16,6 +16,13 @@ final class AutoPack
     public const PUBLIC_DIR = 'patch/public';
     public const HISTORY_DIR = 'patch/history';
     public const STATE_FILE = 'patch/state.json';
+    public const JOB_FILE = 'patch/publish-job.json';
+
+    /** Yarım kalmış sürüm klasörünü işaretleyen dosya adı. */
+    public const INCOMPLETE_MARKER = '.publish-incomplete';
+
+    /** Tek bir HTTP isteğinde harcanacak azami süre (saniye). */
+    public const STEP_BUDGET = 20;
 
     /**
      * Dizinlerin varlığını doğrular ve oluşturur.
@@ -446,45 +453,182 @@ final class AutoPack
     }
 
     /**
-     * Staging'deki dosyaları paketleyip LZO .lz ve crclist üreterek canlıya alır.
+     * Sürüm numarasını doğrular ve normalize eder.
      */
-    public static function publish(string $targetVersion, string $changelog = '', array $actor = []): array
+    private static function assertVersion(string $version): string
+    {
+        $version = trim($version);
+        if ($version === '' || !preg_match('/^[0-9]+(\.[0-9]+){1,3}$/', $version)) {
+            throw new RuntimeException("Geçersiz sürüm numarası: '{$version}'. Örnek: 0.0.0.2");
+        }
+        return $version;
+    }
+
+    /**
+     * Yayın öncesi ortam denetimi.
+     *
+     * Client paketleri (root.epk gibi) tek başına yüz megabaytları aşar, toplam 2-3 GB olur.
+     * Bu yüzden iş başlamadan önce 32-bit sınırı ve boş disk alanı denetlenir; yarı yazılmış
+     * bir .lz üretip oyuncuya bozuk paket göndermek yerine baştan anlaşılır bir hata verilir.
+     *
+     * @param array<int,array<string,mixed>> $files scanStaging() çıktısındaki dosyalar
+     */
+    private static function preflight(array $files, string $verDir): void
+    {
+        $is32bit = PHP_INT_SIZE < 8;
+        $needBytes = 0;
+
+        foreach ($files as $f) {
+            if (($f['status'] ?? '') === 'deleted') {
+                continue;
+            }
+            $size = (int) ($f['size'] ?? 0);
+            if ($is32bit && $size >= 2147483647) {
+                throw new RuntimeException(
+                    'Bu dosya 32-bit PHP ile paketlenemez (2 GB sınırı): ' . ($f['path'] ?? '?')
+                    . '. Paketlemeyi 64-bit PHP kurulu bir makinede yapın.'
+                );
+            }
+            // .lz çıktısı en kötü durumda kaynaktan bir miktar büyük olabilir (LZO worst case).
+            $needBytes += $size + intdiv($size, 16) + 64 + 3;
+        }
+
+        $freeBase = is_dir($verDir) ? $verDir : dirname($verDir);
+        $free = @disk_free_space($freeBase);
+        if ($free !== false && $needBytes > 0 && $free < $needBytes) {
+            throw new RuntimeException(sprintf(
+                'Yetersiz disk alanı: yayın için yaklaşık %s gerekiyor, kullanılabilir alan %s. '
+                . 'Eski sürüm klasörlerini silip yeniden deneyin.',
+                self::formatBytes($needBytes),
+                self::formatBytes((int) $free)
+            ));
+        }
+    }
+
+    /**
+     * Yayın işini başlatır: dosya listesi hesaplanır ve iş dosyasına yazılır.
+     *
+     * İşin kendisi publishStep() ile parça parça yürütülür; böylece 2-3 GB'lık bir client
+     * paketi tek bir HTTP isteğini zaman aşımına düşürmez ve panel gerçek yüzde gösterebilir.
+     */
+    public static function publishStart(string $targetVersion, string $changelog = '', array $actor = []): array
     {
         self::initDirectories();
-        $targetVersion = trim($targetVersion);
-        if ($targetVersion === '' || !preg_match('/^[0-9]+(\.[0-9]+){1,3}$/', $targetVersion)) {
-            throw new RuntimeException("Geçersiz sürüm numarası: '{$targetVersion}'. Örnek: 0.0.0.2");
-        }
+        $targetVersion = self::assertVersion($targetVersion);
 
         $stagingDir = Config::storage(self::STAGING_DIR);
-        $publicDir = self::publicDir();
-        $verDir = $publicDir . '/' . $targetVersion;
-        $historyDir = Config::storage(self::HISTORY_DIR);
-
         if (!is_dir($stagingDir)) {
-            throw new RuntimeException("Yayınlanacak dosya bulunamadı. Staging klasörü boş.");
+            throw new RuntimeException('Yayınlanacak dosya bulunamadı. Staging klasörü boş.');
         }
 
+        $publicDir = self::publicDir();
+        $verDir = $publicDir . '/' . $targetVersion;
         if (!is_dir($verDir)) {
             @mkdir($verDir, 0755, true);
         }
 
-        $state = self::getState();
-        $prevVersion = (string) ($state['active_version'] ?? '0.0.0.0');
-        $prevVerDir = $publicDir . '/' . $prevVersion;
+        $existing = self::getJob();
+        if ($existing !== null && (string) $existing['version'] === $targetVersion && empty($existing['finished'])) {
+            // Yarıda kalmış aynı sürüm: baştan başlatmak yerine kaldığı yerden devam edilir.
+            return self::jobProgress($existing, false) + ['resumed' => true];
+        }
 
         $scan = self::scanStaging();
-        $crclistLines = [];
-        $compressedCount = 0;
-        $reusedCount = 0;
-        $totalLzBytes = 0;
+        $queue = [];
         $totalRealBytes = 0;
-
         foreach ($scan['files'] as $f) {
-            if ($f['status'] === 'deleted') {
-                continue; // Silinen dosya yeni crclist'e girmez, patcher dosyayı es geçer veya siler
+            if (($f['status'] ?? '') === 'deleted') {
+                continue; // Silinen dosya yeni crclist'e girmez
             }
-            $rel = $f['path'];
+            $queue[] = [
+                'path' => (string) $f['path'],
+                'crc32' => (string) $f['crc32'],
+                'size' => (int) $f['size'],
+                'status' => (string) $f['status'],
+            ];
+            $totalRealBytes += (int) $f['size'];
+        }
+
+        if ($queue === []) {
+            throw new RuntimeException('Staging klasöründe paketlenecek dosya yok.');
+        }
+
+        self::preflight($queue, $verDir);
+
+        $state = self::getState();
+        $job = [
+            'version' => $targetVersion,
+            'changelog' => $changelog,
+            'actor' => $actor,
+            'prev_version' => (string) ($state['active_version'] ?? '0.0.0.0'),
+            'started_at' => time(),
+            'queue' => $queue,
+            'cursor' => 0,
+            'lines' => [],
+            'compressed' => 0,
+            'reused' => 0,
+            'lz_bytes' => 0,
+            'real_bytes' => 0,
+            'done_bytes' => 0,
+            'total_bytes' => $totalRealBytes,
+            'total_files' => count($queue),
+            'current' => '',
+            'finished' => false,
+        ];
+
+        // Yarım kalmış sürüm işaretlenir: activate() bu işareti görürse canlıya almayı reddeder.
+        @file_put_contents($verDir . '/' . self::INCOMPLETE_MARKER, (string) time());
+        self::saveJob($job);
+
+        return [
+            'ok' => true,
+            'version' => $targetVersion,
+            'total_files' => count($queue),
+            'total_bytes' => $totalRealBytes,
+            'total_size_fmt' => self::formatBytes($totalRealBytes),
+            'percent' => 0,
+            'finished' => false,
+        ];
+    }
+
+    /**
+     * Yayın işinin bir parçasını yürütür ve ilerlemeyi döner.
+     *
+     * Verilen süre bütçesi dolunca durur; arayüz bitene kadar yeniden çağırır. Böylece web
+     * sunucusunun istek zaman aşımı ne olursa olsun iş kaldığı yerden devam eder.
+     */
+    public static function publishStep(?int $budgetSeconds = null): array
+    {
+        $job = self::getJob();
+        if ($job === null) {
+            throw new RuntimeException('Devam eden bir yayın işi yok. Önce yayını başlatın.');
+        }
+
+        if (!empty($job['finished'])) {
+            return self::jobProgress($job, true);
+        }
+
+        // 0 bütçe "her çağrıda bir dosya" anlamına gelir; testler ve çok yavaş diskler için.
+        $budget = max(0, $budgetSeconds ?? self::STEP_BUDGET);
+        $deadline = microtime(true) + $budget;
+
+        $stagingDir = Config::storage(self::STAGING_DIR);
+        $publicDir = self::publicDir();
+        $targetVersion = (string) $job['version'];
+        $verDir = $publicDir . '/' . $targetVersion;
+        $prevVerDir = $publicDir . '/' . (string) $job['prev_version'];
+
+        @ignore_user_abort(true);
+
+        $total = count($job['queue']);
+        while ($job['cursor'] < $total) {
+            $f = $job['queue'][$job['cursor']];
+            $rel = (string) $f['path'];
+            $job['current'] = $rel;
+
+            // Tek bir dosya dakikalar sürebilir; her dosyada süre sınırı sıfırlanır.
+            @set_time_limit(0);
+
             $srcFile = $stagingDir . '/' . $rel;
             $dstLz = $verDir . '/' . $rel . '.lz';
             $dstLzDir = dirname($dstLz);
@@ -492,29 +636,121 @@ final class AutoPack
                 @mkdir($dstLzDir, 0755, true);
             }
 
-            $crc = $f['crc32'];
-            $size = $f['size'];
-            $totalRealBytes += $size;
-
-            // Eğer dosya değişmemişse ve önceki sürümün .lz'si varsa doğrudan kopyala/yeniden kullan
+            $size = (int) $f['size'];
             $prevLz = $prevVerDir . '/' . $rel . '.lz';
+
             if ($f['status'] === 'unchanged' && is_file($prevLz)) {
+                // Değişmeyen dosya önceki sürümden devralınır. Önce sabit bağlantı denenir:
+                // 500 MB'lık bir .epk için bu kopyalama yerine anlık bir işlem olur.
                 if (!is_file($dstLz)) {
-                    copy($prevLz, $dstLz);
+                    if (!@link($prevLz, $dstLz) && !@copy($prevLz, $dstLz)) {
+                        throw new RuntimeException("Önceki sürümden devralınamadı: {$rel}");
+                    }
                 }
                 $lzSize = filesize($dstLz);
-                $totalLzBytes += ($lzSize !== false ? $lzSize : 0);
-                $reusedCount++;
+                $job['lz_bytes'] += ($lzSize !== false ? (int) $lzSize : 0);
+                $job['reused']++;
+            } elseif (self::lzAlreadyValid($dstLz, $size)) {
+                // Önceki denemede üretilmiş sağlam bir .lz varsa yeniden sıkıştırılmaz.
+                // Yarıda kesilen bir yayın böylece gigabaytları baştan işlemek zorunda kalmaz.
+                $job['lz_bytes'] += (int) filesize($dstLz);
+                $job['compressed']++;
             } else {
-                // Yeni veya değişmiş dosya: LZO sıkıştırması uygula
                 $comp = self::compressFile($srcFile, $dstLz);
-                $totalLzBytes += $comp['lz_size'];
-                $compressedCount++;
+                self::assertLzIntact($dstLz, $size, (int) $comp['lz_size'], $rel);
+                $job['lz_bytes'] += (int) $comp['lz_size'];
+                $job['compressed']++;
             }
 
             // crclist satır formatı: <crc32> <real_size> 0 0 <rel_path>
-            $crclistLines[] = sprintf("%s %u 0 0 %s", $crc, $size, $rel);
+            $job['lines'][] = sprintf('%s %u 0 0 %s', $f['crc32'], $size, $rel);
+            $job['real_bytes'] += $size;
+            $job['done_bytes'] += $size;
+            $job['cursor']++;
+
+            if (microtime(true) >= $deadline) {
+                break;
+            }
         }
+
+        if ($job['cursor'] >= $total) {
+            $job['finished'] = true;
+            self::saveJob($job);
+            return self::finalizePublish($job);
+        }
+
+        self::saveJob($job);
+        return self::jobProgress($job, false);
+    }
+
+    /**
+     * Daha önce üretilmiş bir .lz dosyasının bu kaynak için kullanılabilir olup olmadığını söyler.
+     */
+    private static function lzAlreadyValid(string $lzPath, int $expectedRealSize): bool
+    {
+        if (!is_file($lzPath)) {
+            return false;
+        }
+        try {
+            self::assertLzIntact($lzPath, $expectedRealSize, (int) filesize($lzPath), basename($lzPath));
+            return true;
+        } catch (\Throwable) {
+            @unlink($lzPath);
+            return false;
+        }
+    }
+
+    /**
+     * Üretilen .lz dosyasının bozulmadığını ucuz yolla doğrular.
+     *
+     * Metin2 .lz başlığındaki ilk 4 bayt, sıkıştırılmamış boyutu little-endian olarak tutar.
+     * Diski dolduran ya da yarıda kesilen bir yazma işlemi burada yakalanır.
+     */
+    private static function assertLzIntact(string $lzPath, int $expectedRealSize, int $expectedLzSize, string $rel): void
+    {
+        $onDisk = @filesize($lzPath);
+        if ($onDisk === false || (int) $onDisk !== $expectedLzSize) {
+            throw new RuntimeException(
+                "Sıkıştırılmış dosya diske tam yazılamadı: {$rel} (disk alanı dolmuş olabilir)"
+            );
+        }
+
+        $fh = @fopen($lzPath, 'rb');
+        if ($fh === false) {
+            throw new RuntimeException("Sıkıştırılmış dosya okunamadı: {$rel}");
+        }
+        $header = (string) fread($fh, 4);
+        fclose($fh);
+
+        if (strlen($header) !== 4) {
+            throw new RuntimeException("Sıkıştırılmış dosya başlığı eksik: {$rel}");
+        }
+        $unpacked = unpack('Vsize', $header);
+        if (!is_array($unpacked) || (int) $unpacked['size'] !== $expectedRealSize) {
+            throw new RuntimeException(
+                "Sıkıştırılmış dosya başlığı kaynak boyutuyla uyuşmuyor: {$rel}"
+            );
+        }
+    }
+
+    /**
+     * İş bittiğinde crclist, sürüm geçmişi ve durumu yazar.
+     */
+    private static function finalizePublish(array $job): array
+    {
+        $targetVersion = (string) $job['version'];
+        $publicDir = self::publicDir();
+        $verDir = $publicDir . '/' . $targetVersion;
+        $historyDir = Config::storage(self::HISTORY_DIR);
+        $changelog = (string) $job['changelog'];
+        $actor = is_array($job['actor'] ?? null) ? $job['actor'] : [];
+        $prevVersion = (string) $job['prev_version'];
+        $crclistLines = $job['lines'];
+        $compressedCount = (int) $job['compressed'];
+        $reusedCount = (int) $job['reused'];
+        $totalLzBytes = (int) $job['lz_bytes'];
+        $totalRealBytes = (int) $job['real_bytes'];
+        $state = self::getState();
 
         // 1. crclist dosyasını yaz
         $crclistContent = implode("\r\n", $crclistLines) . "\r\n";
@@ -550,6 +786,10 @@ final class AutoPack
 
         file_put_contents($historyDir . '/' . $targetVersion . '.json', json_encode($snapshot, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
 
+        // Sürüm artık eksiksiz: yarım kalma işareti kaldırılır ve iş dosyası temizlenir.
+        @unlink($verDir . '/' . self::INCOMPLETE_MARKER);
+        self::clearJob();
+
         $state['pending_version'] = $targetVersion;
         $state['last_published_at'] = time();
         $state['history'] = array_slice(array_merge([$snapshot], $state['history'] ?? []), 0, 50);
@@ -573,9 +813,160 @@ final class AutoPack
             'reused' => $reusedCount,
             'real_size_fmt' => self::formatBytes($totalRealBytes),
             'lz_size_fmt' => self::formatBytes($totalLzBytes),
+            'finished' => true,
+            'running' => false,
+            'percent' => 100,
+            'done_files' => count($crclistLines),
+            'done_bytes' => $totalRealBytes,
+            'total_bytes' => $totalRealBytes,
+            'done_size_fmt' => self::formatBytes($totalRealBytes),
+            'total_size_fmt' => self::formatBytes($totalRealBytes),
+            'current' => '',
             'message' => "AutoPack v{$targetVersion} paketlendi ve ONAY BEKLİYOR. Oyuncular henüz göremez; "
                 . 'kontrol ettikten sonra "Canlıya Al" ile yayına alın.',
         ];
+    }
+
+    /**
+     * Staging'deki dosyaları paketler (tek çağrıda, baştan sona).
+     *
+     * CLI ve testler için pratik sarmalayıcı; arayüz publishStart() + publishStep() kullanır.
+     */
+    public static function publish(string $targetVersion, string $changelog = '', array $actor = []): array
+    {
+        self::publishStart($targetVersion, $changelog, $actor);
+
+        // Süre bütçesi büyük tutulur: burada amaç parçalamak değil, işi bitirmek.
+        do {
+            $res = self::publishStep(86400);
+        } while (empty($res['finished']));
+
+        return $res;
+    }
+
+    /**
+     * Devam eden yayın işinin ilerlemesini döner (arayüz bunu yoklar).
+     */
+    public static function publishProgress(): array
+    {
+        $job = self::getJob();
+        if ($job === null) {
+            return ['ok' => true, 'running' => false];
+        }
+        return self::jobProgress($job, !empty($job['finished']));
+    }
+
+    /**
+     * Yarım kalmış bir yayın işini iptal eder ve üretilmiş parçaları temizler.
+     */
+    public static function publishCancel(array $actor = []): array
+    {
+        $job = self::getJob();
+        if ($job === null) {
+            return ['ok' => true, 'cancelled' => false, 'message' => 'Devam eden yayın işi yok.'];
+        }
+
+        $version = (string) $job['version'];
+        $verDir = self::publicDir() . '/' . $version;
+
+        // Yalnızca crclist üretilmemiş (yani hiç canlıya alınmamış) bir sürüm silinir.
+        if (is_dir($verDir) && !is_file($verDir . '/crclist')) {
+            self::removeTree($verDir);
+        }
+        self::clearJob();
+
+        try {
+            Audit::log('autopack_publish_cancelled', $actor, "v{$version}", [
+                'done_files' => (int) ($job['cursor'] ?? 0),
+                'total_files' => (int) ($job['total_files'] ?? 0),
+            ]);
+        } catch (\Throwable) {}
+
+        return [
+            'ok' => true,
+            'cancelled' => true,
+            'version' => $version,
+            'message' => "Yarım kalan v{$version} yayını iptal edildi ve üretilen parçalar silindi.",
+        ];
+    }
+
+    /** @param array<string,mixed> $job */
+    private static function jobProgress(array $job, bool $finished): array
+    {
+        $totalBytes = max(1, (int) ($job['total_bytes'] ?? 1));
+        $doneBytes = (int) ($job['done_bytes'] ?? 0);
+        $percent = (int) floor(($doneBytes / $totalBytes) * 100);
+
+        return [
+            'ok' => true,
+            'running' => !$finished,
+            'finished' => $finished,
+            'version' => (string) ($job['version'] ?? ''),
+            'percent' => max(0, min(100, $percent)),
+            'done_files' => (int) ($job['cursor'] ?? 0),
+            'total_files' => (int) ($job['total_files'] ?? 0),
+            'done_bytes' => $doneBytes,
+            'total_bytes' => (int) ($job['total_bytes'] ?? 0),
+            'done_size_fmt' => self::formatBytes($doneBytes),
+            'total_size_fmt' => self::formatBytes((int) ($job['total_bytes'] ?? 0)),
+            'compressed' => (int) ($job['compressed'] ?? 0),
+            'reused' => (int) ($job['reused'] ?? 0),
+            'current' => (string) ($job['current'] ?? ''),
+        ];
+    }
+
+    /** @return array<string,mixed>|null */
+    private static function getJob(): ?array
+    {
+        $file = Config::storage(self::JOB_FILE);
+        if (!is_file($file)) {
+            return null;
+        }
+        $data = json_decode((string) file_get_contents($file), true);
+        return is_array($data) && isset($data['queue'], $data['version']) ? $data : null;
+    }
+
+    /** @param array<string,mixed> $job */
+    private static function saveJob(array $job): void
+    {
+        $file = Config::storage(self::JOB_FILE);
+        $dir = dirname($file);
+        if (!is_dir($dir)) {
+            @mkdir($dir, 0755, true);
+        }
+        // Atomik yazma: yarım yazılmış bir iş dosyası işi tamamen kaybettirir.
+        $tmp = $file . '.tmp';
+        file_put_contents($tmp, json_encode($job, JSON_UNESCAPED_SLASHES));
+        @rename($tmp, $file);
+    }
+
+    private static function clearJob(): void
+    {
+        @unlink(Config::storage(self::JOB_FILE));
+    }
+
+    /**
+     * Bir klasörü içeriğiyle birlikte siler.
+     */
+    private static function removeTree(string $dir): void
+    {
+        if (!is_dir($dir)) {
+            return;
+        }
+
+        $items = new \RecursiveIteratorIterator(
+            new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS),
+            \RecursiveIteratorIterator::CHILD_FIRST
+        );
+        foreach ($items as $item) {
+            /** @var \SplFileInfo $item */
+            if ($item->isDir()) {
+                @rmdir($item->getPathname());
+            } else {
+                @unlink($item->getPathname());
+            }
+        }
+        @rmdir($dir);
     }
 
     /**
@@ -594,7 +985,16 @@ final class AutoPack
         }
 
         $publicDir = self::publicDir();
-        $crclist = $publicDir . '/' . $targetVersion . '/crclist';
+        $verDir = $publicDir . '/' . $targetVersion;
+        // Yarım kalmış bir paketi canlıya almak, oyuncuya eksik dosya indirtir.
+        // Bu denetim crclist denetiminden önce gelir: yayın sürerken doğru sebep gösterilir.
+        if (is_file($verDir . '/' . self::INCOMPLETE_MARKER)) {
+            throw new RuntimeException(
+                "Bu sürümün paketlenmesi tamamlanmamış: {$targetVersion}. Yayını yeniden çalıştırın."
+            );
+        }
+
+        $crclist = $verDir . '/crclist';
         if (!is_file($crclist)) {
             throw new RuntimeException(
                 "Bu sürüm canlıya alınamaz: {$targetVersion}/crclist bulunamadı. Önce sürümü yayınlayın."

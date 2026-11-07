@@ -7343,12 +7343,36 @@ async loadCrashes() {
       if (statusText) statusText.textContent = 'mt2lz (LZO1X) ile sıkıştırılıyor ve crclist üretiliyor…';
       if (btn) btn.disabled = true;
 
+      /*
+       * Yayın parça parça yürütülür: client paketi gigabaytlarca olabilir ve tek bir istek
+       * zaman aşımına düşer. start ile iş kurulur, ardından bitene kadar step çağrılır;
+       * yüzde gerçek işlenen bayt miktarından gelir, uydurma değil.
+       */
+      const setProgress = (p) => {
+        if (!p) return;
+        if (bar) bar.style.width = Math.max(2, p.percent || 0) + '%';
+        if (!statusText) return;
+        const current = p.current ? ` · ${p.current}` : '';
+        statusText.textContent = p.finished
+          ? 'Paketleme tamamlandı, onay bekliyor.'
+          : `%${p.percent || 0} · ${p.done_size_fmt || '0 B'} / ${p.total_size_fmt || '?'}`
+            + ` · ${p.done_files || 0}/${p.total_files || 0} dosya${current}`;
+      };
+
       try {
-        if (bar) bar.style.width = '60%';
-        const res = await Api.post('autopack/publish', { version, changelog });
-        if (res.ok) {
+        const started = await Api.post('autopack/publish/start', { version, changelog });
+        setProgress(started);
+
+        let res = null;
+        // Her step kendi süre bütçesi kadar çalışır ve kaldığı yerden devam eder.
+        for (let guard = 0; guard < 100000; guard++) {
+          res = await Api.post('autopack/publish/step', {});
+          setProgress(res);
+          if (res.finished) break;
+        }
+
+        if (res && res.finished) {
           if (bar) bar.style.width = '100%';
-          if (statusText) statusText.textContent = 'Yayınlama tamamlandı!';
           toast(res.message || `v${version} paketlendi ve onay bekliyor.`, { type: 'success', timeout: 8000 });
           setTimeout(() => {
             $('#autopack-publish-modal')?.close();
@@ -7358,9 +7382,13 @@ async loadCrashes() {
             if (frame) frame.src = '/index.html?t=' + Date.now();
           }, 800);
         } else {
-          toast(res.error || 'Yayınlama başarısız oldu.', { type: 'error' });
+          toast('Yayınlama tamamlanamadı.', { type: 'error' });
         }
       } catch (err) {
+        if (statusText) {
+          statusText.textContent = 'Yayın yarıda kaldı. Aynı sürümle yeniden başlatırsanız '
+            + 'tamamlanmış dosyalar korunur, kaldığı yerden devam eder.';
+        }
         fail(err, 'Yayınlama Hatası');
       } finally {
         if (btn) btn.disabled = false;

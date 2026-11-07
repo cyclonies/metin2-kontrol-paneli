@@ -860,6 +860,36 @@ final class Api
                     throw new ApiError($e->getMessage(), 400);
                 }
             }],
+            /*
+             * Yayın parça parça yürütülür. 2-3 GB'lık bir client paketi tek istekte
+             * sıkıştırılamaz; start ile iş kurulur, step ile bütçe dolana kadar işlenir,
+             * arayüz bitene kadar step'i yeniden çağırır.
+             */
+            'POST autopack/publish/start' => ['perm' => 'settings.manage', 'fn' => function (array $u) use ($in) {
+                $i = $in();
+                $ver = $i->str('version', 1, 32, 'Sürüm');
+                $note = $i->has('changelog') ? $i->str('changelog', 0, 5000, 'Değişiklik Notu') : '';
+                try {
+                    return AutoPack::publishStart($ver, $note, $u);
+                } catch (\RuntimeException $e) {
+                    throw new ApiError($e->getMessage(), 400);
+                }
+            }],
+            'POST autopack/publish/step' => ['perm' => 'settings.manage', 'fn' => function () {
+                try {
+                    return AutoPack::publishStep();
+                } catch (\RuntimeException $e) {
+                    throw new ApiError($e->getMessage(), 400);
+                }
+            }],
+            'GET autopack/publish/progress' => ['perm' => 'settings.manage', 'fn' => fn() => AutoPack::publishProgress()],
+            'POST autopack/publish/cancel' => ['perm' => 'settings.manage', 'fn' => function (array $u) {
+                try {
+                    return AutoPack::publishCancel($u);
+                } catch (\RuntimeException $e) {
+                    throw new ApiError($e->getMessage(), 400);
+                }
+            }],
             // Hazırlanmış sürümü canlıya alır: yalnızca crcversion değişir, dosya taşınmaz.
             'POST autopack/activate' => ['perm' => 'settings.manage', 'fn' => function (array $u) use ($in) {
                 $ver = $in()->str('version', 1, 32, 'Sürüm');

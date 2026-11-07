@@ -127,6 +127,94 @@ final class AutoPackReleaseFlowTest extends TestCase
         }
     }
 
+    /**
+     * Yarıda kesilen yayın: üretilmiş parçalar korunur, iş kaldığı yerden devam eder
+     * ve tamamlanmayan sürüm canlıya alınamaz.
+     */
+    public function testInterruptedPublishResumesAndCannotGoLive(): void
+    {
+        $staging = \M2\Config::storage(AutoPack::STAGING_DIR);
+        $publicDir = AutoPack::publicDir();
+        $version = '0.0.9.1';
+        $verDir = $publicDir . '/' . $version;
+
+        $backup = [];
+        foreach ([AutoPack::STATE_FILE, AutoPack::JOB_FILE, AutoPack::PUBLIC_DIR . '/metin2torrent.config.xml'] as $rel) {
+            $path = \M2\Config::storage($rel);
+            $backup[$path] = is_file($path) ? (string) file_get_contents($path) : null;
+            @unlink($path);
+        }
+
+        AutoPack::initDirectories();
+        @mkdir($staging . '/pack', 0755, true);
+        $files = [];
+        foreach (['pack/a.epk', 'pack/b.epk', 'pack/c.epk'] as $i => $rel) {
+            $files[] = $staging . '/' . $rel;
+            file_put_contents($staging . '/' . $rel, str_repeat('EPK_' . $i, 2048));
+        }
+
+        try {
+            $start = AutoPack::publishStart($version, 'kesintili yayın testi', ['username' => 'test']);
+            $this->assertSame($version, (string) $start['version']);
+            $queued = (int) $start['total_files'];
+            $this->assertTrue($queued >= 3, 'kuyruk en az test dosyalarını içermeli');
+            $this->assertTrue(is_file($verDir . '/' . AutoPack::INCOMPLETE_MARKER), 'yarım kalma işareti konmalı');
+
+            // Tek dosya işlenecek kadar bütçe ver: iş bitmemeli.
+            $step = AutoPack::publishStep(0);
+            $this->assertFalse((bool) $step['finished'], 'bütçe dolunca iş durmalı');
+            $this->assertTrue(
+                $step['done_files'] >= 1 && $step['done_files'] < $queued,
+                'kısmi işlenmiş olmalı, gelen: ' . $step['done_files'] . '/' . $queued
+            );
+
+            // Tamamlanmamış sürüm canlıya alınamaz.
+            $msg = '';
+            try {
+                AutoPack::activate($version, ['username' => 'test']);
+            } catch (\Throwable $e) {
+                $msg = $e->getMessage();
+            }
+            $this->assertStringContainsString('tamamlanmamış', $msg);
+
+            // Aynı sürümle yeniden başlatmak işi sıfırlamaz, kaldığı yerden devam eder.
+            $again = AutoPack::publishStart($version, 'kesintili yayın testi', ['username' => 'test']);
+            $this->assertTrue((bool) ($again['resumed'] ?? false), 'yarıda kalan iş devralınmalı');
+            $this->assertSame($step['done_files'], $again['done_files'], 'ilerleme korunmalı');
+
+            // Bitir: işaret kalkar ve sürüm canlıya alınabilir olur.
+            do {
+                $res = AutoPack::publishStep(86400);
+            } while (empty($res['finished']));
+
+            $this->assertSame($queued, (int) $res['total_files']);
+            $this->assertFalse(is_file($verDir . '/' . AutoPack::INCOMPLETE_MARKER), 'işaret kaldırılmalı');
+            $this->assertTrue(is_file($verDir . '/crclist'));
+            $this->assertTrue((bool) AutoPack::activate($version, ['username' => 'test'])['ok']);
+        } finally {
+            foreach ($files as $f) {
+                @unlink($f);
+            }
+            foreach ($backup as $path => $content) {
+                if ($content === null) {
+                    @unlink($path);
+                } else {
+                    @file_put_contents($path, $content);
+                }
+            }
+            @unlink(\M2\Config::storage(AutoPack::HISTORY_DIR . '/' . $version . '.json'));
+            foreach (glob($verDir . '/pack/*') ?: [] as $f) {
+                @unlink($f);
+            }
+            @rmdir($verDir . '/pack');
+            foreach (glob($verDir . '/*') ?: [] as $f) {
+                @unlink($f);
+            }
+            @unlink($verDir . '/' . AutoPack::INCOMPLETE_MARKER);
+            @rmdir($verDir);
+        }
+    }
+
     private function attr(string $xml, string $name): ?string
     {
         return preg_match('/\b' . preg_quote($name, '/') . '="([^"]*)"/', $xml, $m) ? $m[1] : null;
