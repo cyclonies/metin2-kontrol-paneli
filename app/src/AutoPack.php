@@ -41,15 +41,36 @@ final class AutoPack
     public static function getBinPath(): string
     {
         $root = dirname(__DIR__, 2);
-        $winBin = $root . '/app/bin/mt2lz.exe';
-        if (DIRECTORY_SEPARATOR === '\\' && is_file($winBin)) {
-            return $winBin;
+        if (DIRECTORY_SEPARATOR === '\\') {
+            return $root . '/app/bin/mt2lz.exe';
         }
+
         $linuxBin = $root . '/app/bin/mt2lz';
         if (is_file($linuxBin)) {
+            if (!is_executable($linuxBin)) {
+                @chmod($linuxBin, 0755);
+            }
             return $linuxBin;
         }
-        return $winBin;
+
+        // On Linux / FreeBSD: On-the-fly compilation if binary doesn't exist
+        $srcC = $root . '/app/bin/mt2lz.c';
+        $miniLzoC = $root . '/app/bin/minilzo.c';
+        if (is_file($srcC) && is_file($miniLzoC)) {
+            foreach (['gcc', 'clang', 'cc'] as $compiler) {
+                $check = @shell_exec("which {$compiler} 2>/dev/null");
+                if ($check && trim($check) !== '') {
+                    $cmd = "{$compiler} -O2 " . escapeshellarg($srcC) . " " . escapeshellarg($miniLzoC) . " -o " . escapeshellarg($linuxBin) . " 2>&1";
+                    @shell_exec($cmd);
+                    if (is_file($linuxBin)) {
+                        @chmod($linuxBin, 0755);
+                        return $linuxBin;
+                    }
+                }
+            }
+        }
+
+        return $linuxBin;
     }
 
     /**
@@ -70,6 +91,9 @@ final class AutoPack
 
         $bin = self::getBinPath();
         if (is_file($bin)) {
+            if (DIRECTORY_SEPARATOR !== '\\' && !is_executable($bin)) {
+                @chmod($bin, 0755);
+            }
             $cmd = escapeshellarg($bin) . ' compress ' . escapeshellarg($inputPath) . ' ' . escapeshellarg($outputPath);
             $output = shell_exec($cmd);
             if ($output) {
@@ -97,27 +121,11 @@ final class AutoPack
         if (!is_file($filePath)) {
             throw new RuntimeException("Dosya bulunamadı: {$filePath}");
         }
-        $bin = self::getBinPath();
-        if (is_file($bin)) {
-            $cmd = escapeshellarg($bin) . ' crc32 ' . escapeshellarg($filePath);
-            $output = shell_exec($cmd);
-            if ($output) {
-                $res = json_decode(trim($output), true);
-                if (is_array($res) && !empty($res['ok'])) {
-                    return [
-                        'crc32' => (string) $res['crc32'],
-                        'size' => (int) $res['size'],
-                    ];
-                }
-            }
-        }
-
-        // PHP native fallback (crc32)
         $size = filesize($filePath);
         $crc = hash_file('crc32b', $filePath);
         return [
-            'crc32' => strtolower($crc),
-            'size' => $size !== false ? $size : 0,
+            'crc32' => strtolower((string) $crc),
+            'size' => $size !== false ? (int) $size : 0,
         ];
     }
 

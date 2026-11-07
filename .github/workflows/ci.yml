@@ -41,5 +41,10 @@ jobs:
       - run: |
           node --check assets/js/panel.js
 
+      - name: Build mt2lz binary
+        run: |
+          gcc -O2 app/bin/mt2lz.c app/bin/minilzo.c -o app/bin/mt2lz
+          chmod +x app/bin/mt2lz
+
       - name: Run Test Suite
         run: php tests/run.php
