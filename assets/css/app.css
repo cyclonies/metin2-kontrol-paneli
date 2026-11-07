@@ -2433,3 +2433,75 @@ code, pre, kbd, .mono, .code-block, .xterm, input.mono, textarea.mono, .b-log, .
 
 .table--sm td, .table--sm th { padding: 7px 12px; font-size: 12.5px; }
 .table--sm th { background: transparent; font-weight: 500; text-transform: none; color: var(--muted); border-bottom: 1px solid var(--border); }
+
+/* =====================================================================
+   OtoPack — mobil düzen
+   Bu bölüm satır içi sabit genişliklerin yerini alır. Dar ekranda sayfanın
+   yatay kaymasının sebebi tek tek öğelerin taşmasıydı: sekme şeridi sarmıyor,
+   tablolar kendi kabına sığmıyor, 1202 px'lik patcher tuvali olduğu gibi
+   duruyordu. Burada her biri kendi kabında kalacak şekilde sınırlanır.
+   ===================================================================== */
+
+/* Sekme şeridi: sayfayı genişletmek yerine kendi içinde kayar. */
+.tabs-scroll {
+  display: flex;
+  gap: 8px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 16px;
+  padding-bottom: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+}
+.tabs-scroll::-webkit-scrollbar { display: none; }
+.tabs-scroll > * { flex: 0 0 auto; }
+.tabs-scroll--tight { gap: 4px; margin-bottom: 14px; }
+
+.ap-search { width: 260px; max-width: 100%; }
+
+.ap-grid { display: grid; gap: 8px; margin-bottom: 12px; }
+.ap-grid--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.ap-grid--2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+.ap-stat-row { display: flex; gap: 16px; flex-wrap: wrap; margin-bottom: 12px; }
+.ap-stat-row > div { min-width: 0; }
+
+/* Patcher önizlemesi gerçek boyutuyla (1202 × 702) çizilir; ekrana sığmadığında
+   kırpmak yerine orantılı küçültülür, böylece tasarım bozulmadan görünür. */
+.ap-preview-dlg { max-width: 1202px; width: 1202px; padding: 0; background: transparent; border: none; }
+.ap-preview-canvas { margin: 0 auto; }
+
+@media (max-width: 1240px) {
+  .ap-preview-dlg { width: auto; max-width: 100vw; }
+  .ap-preview-canvas {
+    transform: scale(calc((100vw - 24px) / 1202));
+    transform-origin: top left;
+    margin: 0;
+  }
+  /* Ölçeklenen tuval yerinde boşluk bırakmaz; kabı yüksekliğe uydurulur. */
+  .ap-preview-dlg { height: calc(702px * ((100vw - 24px) / 1202)); overflow: hidden; }
+}
+
+/* Uzun yollar ve URL'ler satır sonunda bölünür: tek bir uzun dize bile
+   taşarsa bütün sayfa yana kayıyordu. */
+.code-block, .b-art__main strong, .b-art__main small, #autopack-metric-url { overflow-wrap: anywhere; }
+
+@media (max-width: 860px) {
+  .ap-grid--3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 640px) {
+  .ap-grid--3, .ap-grid--2 { grid-template-columns: minmax(0, 1fr); }
+  .ap-search { width: 100%; }
+  .ap-stat-row { gap: 10px; }
+  .ap-stat-row > div { flex: 1 1 45%; }
+  /* Kart başlığındaki araçlar dar ekranda alt satıra iner. */
+  .card__head { flex-wrap: wrap; }
+  .card__tools { width: 100%; }
+  .card__tools .select, .card__tools .btn { flex: 1 1 auto; }
+}
+
+/* Önizleme araç çubuğu: dar ekranda alt satıra iner, taşmaz. */
+.ap-toolbar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; min-width: 0; }
+.ap-toolbar .btn-group { display: inline-flex; flex-wrap: wrap; }

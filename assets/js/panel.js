@@ -599,7 +599,32 @@ document.addEventListener('DOMContentLoaded', async () => {
     el.textContent = fmtDuration(total);
   }
 
-  setInterval(updateLiveUptime, 1000);
+  /*
+   * Saniyelik sayaç yalnızca sayfa önplandayken ve sayaç ekranda varken çalışır.
+   * Mobilde arka plandaki sekmenin her saniye uyanması boşuna pil harcıyordu.
+   */
+  let uptimeTimer = null;
+  function startUptimeTicker() {
+    if (uptimeTimer || document.hidden) return;
+    uptimeTimer = setInterval(() => {
+      if (document.hidden || !document.getElementById('meta-uptime')) return;
+      updateLiveUptime();
+    }, 1000);
+  }
+  function stopUptimeTicker() {
+    if (!uptimeTimer) return;
+    clearInterval(uptimeTimer);
+    uptimeTimer = null;
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      stopUptimeTicker();
+    } else {
+      updateLiveUptime();
+      startUptimeTicker();
+    }
+  });
+  startUptimeTicker();
 
   function renderServerChrome() {
     if (!SERVER) return;
@@ -7272,7 +7297,8 @@ async loadCrashes() {
         const holder = $('#ap-iframe-holder');
         if (shell) shell.hidden = false;
         if (bottom) bottom.hidden = false;
-        if (holder) holder.style.height = '550px';
+        // Yükseklik ölçeğe göre hesaplanır: dar ekranda sabit 550px koca bir boşluk bırakıyordu.
+        if (holder) this.fitPreviewFrame(548);
         $('#ap-preview-mode-frame')?.classList.add('is-active', 'btn--secondary');
         $('#ap-preview-mode-frame')?.classList.remove('btn--ghost');
         $('#ap-preview-mode-raw')?.classList.remove('is-active', 'btn--secondary');
@@ -7285,7 +7311,7 @@ async loadCrashes() {
         const holder = $('#ap-iframe-holder');
         if (shell) shell.hidden = true;
         if (bottom) bottom.hidden = true;
-        if (holder) holder.style.height = '640px';
+        if (holder) this.fitPreviewFrame(640);
         $('#ap-preview-mode-raw')?.classList.add('is-active', 'btn--secondary');
         $('#ap-preview-mode-raw')?.classList.remove('btn--ghost');
         $('#ap-preview-mode-frame')?.classList.remove('is-active', 'btn--secondary');
@@ -7301,7 +7327,13 @@ async loadCrashes() {
       };
       $('#ap-preview-btn-modal')?.addEventListener('click', openPreviewModal);
       $('#autopack-btn-preview')?.addEventListener('click', openPreviewModal);
-      window.addEventListener('resize', () => this.fitPreviewFrame());
+      // Mobilde adres çubuğu açılıp kapandıkça resize sık tetiklenir; tek kareye toplanır.
+      let fitPending = false;
+      window.addEventListener('resize', () => {
+        if (fitPending) return;
+        fitPending = true;
+        requestAnimationFrame(() => { fitPending = false; this.fitPreviewFrame(); });
+      });
 
       $('#ap-news-refresh-iframe')?.addEventListener('click', () => {
         const frame = $('#ap-news-preview-frame');
@@ -7731,13 +7763,13 @@ async loadCrashes() {
               <td class="mono sm">${fmtBytes(v.bytes)}</td>
             </tr>`).join('');
           body.innerHTML = `
-            <div class="stat-row" style="display:flex;gap:16px;flex-wrap:wrap;margin-bottom:12px;">
+            <div class="ap-stat-row">
               <div><div class="label">Launcher açılışı</div><strong>${t.launcher_clients}</strong> <span class="muted sm">ayrı istemci / ${t.launcher_opens} istek</span></div>
               <div><div class="label">Toplam trafik</div><strong>${esc(t.size_fmt)}</strong></div>
               <div><div class="label">Yarıda kalan yanıt</div><strong>${t.partial_responses}</strong></div>
               <div><div class="label">Hata</div><strong${t.errors ? ' class="text-warn"' : ''}>${t.errors}</strong></div>
             </div>
-            ${rows ? `<table class="table"><thead><tr><th>Sürüm</th><th>İstemci</th><th>crclist</th><th>Dosya</th><th>Hata</th><th>Trafik</th></tr></thead><tbody>${rows}</tbody></table>`
+            ${rows ? `<div class="table-wrap"><table class="table"><thead><tr><th>Sürüm</th><th>İstemci</th><th>crclist</th><th>Dosya</th><th>Hata</th><th>Trafik</th></tr></thead><tbody>${rows}</tbody></table></div>`
               : `<div class="log__empty">Bu aralıkta patcher isteği yok.</div>`}
             ${t.errors ? `<div class="notice notice--warning" style="margin-top:12px;">${icon('alert')}<div><strong>${t.errors} istek hata aldı.</strong>
               <div class="muted sm">Genelde eksik dosya (404) demektir: crclist'te olup yayın klasörüne çıkmamış bir dosya olabilir. Yayını yeniden çalıştırmak bunu düzeltir.</div></div></div>` : ''}
@@ -8157,15 +8189,17 @@ async loadCrashes() {
       this.fitPreviewFrame();
     },
 
-    fitPreviewFrame() {
+    fitPreviewFrame(targetHeight) {
       const holder = $('#ap-iframe-holder');
       const frame = $('#ap-news-preview-frame');
       if (!holder || !frame) return;
       const w = holder.clientWidth;
       if (!w) return;
+      if (targetHeight) this.previewHeight = targetHeight;
       const targetW = 1202;
-      const targetH = 548;
-      const scale = w / targetW;
+      const targetH = this.previewHeight || 548;
+      // Geniş ekranda 1:1'in üstüne çıkmaz; dar ekranda orantılı küçülür.
+      const scale = Math.min(1, w / targetW);
       frame.style.width = `${targetW}px`;
       frame.style.height = `${targetH}px`;
       frame.style.transformOrigin = '0 0';

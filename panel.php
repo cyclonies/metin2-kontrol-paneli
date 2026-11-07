@@ -1419,7 +1419,7 @@ $e = [Page::class, 'e'];
         </div>
 
         <!-- Sub Tabs Navigation -->
-        <div class="tabs-modern" style="display:flex;gap:8px;border-bottom:1px solid var(--border);margin-bottom:16px;padding-bottom:2px;">
+        <div class="tabs-modern tabs-scroll">
           <button type="button" class="btn btn--ghost btn--sm is-active" data-autopack-tab="staging"><i data-i="files"></i>Staging Dosyaları & Değişiklikler (Diff)</button>
           <button type="button" class="btn btn--ghost btn--sm" data-autopack-tab="history"><i data-i="history"></i>Sürüm Geçmişi & Rollback</button>
           <button type="button" class="btn btn--ghost btn--sm" data-autopack-tab="news"><i data-i="layout"></i>Patcher Duyuru & Haberler (index.html)</button>
@@ -1441,7 +1441,7 @@ $e = [Page::class, 'e'];
                 </div>
               </div>
               <div style="display:flex;align-items:center;gap:8px;">
-                <input type="search" class="input input--sm" id="autopack-search" placeholder="Dosya adı veya yol ara (root.epk, locale...)..." style="width:260px;">
+                <input type="search" class="input input--sm ap-search" id="autopack-search" placeholder="Dosya adı veya yol ara (root.epk, locale...)...">
               </div>
             </div>
 
@@ -1553,7 +1553,7 @@ $e = [Page::class, 'e'];
                 </div>
 
                 <!-- Editor Sub-Tabs -->
-                <div class="tabs" style="margin-bottom:14px;border-bottom:1px solid var(--border);display:flex;gap:4px;">
+                <div class="tabs tabs-scroll tabs-scroll--tight">
                   <button type="button" class="tab-btn is-active" data-ap-subtab="images" style="padding:6px 12px;font-size:12px;border:none;background:none;cursor:pointer;font-weight:600;border-bottom:2px solid var(--accent);color:var(--text);"><i data-i="image"></i> Logo & Görseller</button>
                   <button type="button" class="tab-btn" data-ap-subtab="links" style="padding:6px 12px;font-size:12px;border:none;background:none;cursor:pointer;font-weight:600;color:var(--muted);"><i data-i="link"></i> Üst Menü Linkleri</button>
                   <button type="button" class="tab-btn" data-ap-subtab="texts" style="padding:6px 12px;font-size:12px;border:none;background:none;cursor:pointer;font-weight:600;color:var(--muted);"><i data-i="type-in"></i> Manşet & Yazılar</button>
@@ -1629,7 +1629,7 @@ $e = [Page::class, 'e'];
                 <!-- Section 2: Üst Menü Linkleri -->
                 <div id="ap-tab-links" class="ap-subtab-pane" hidden>
                   <div style="font-weight:600;font-size:12px;color:var(--text);margin-bottom:8px;">1. Sıra (Büyük Menü)</div>
-                  <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:12px;">
+                  <div class="ap-grid ap-grid--3">
                     <div class="field">
                       <label class="label sm" for="ap-link-account">HESABIM Linki</label>
                       <input class="input input--sm mono" type="text" id="ap-link-account" placeholder="http://.../user" value="http://www.runikmt2.com/user">
@@ -1645,7 +1645,7 @@ $e = [Page::class, 'e'];
                   </div>
 
                   <div style="font-weight:600;font-size:12px;color:var(--text);margin-bottom:8px;">2. Sıra (Alt Menü & Sosyal)</div>
-                  <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px;">
+                  <div class="ap-grid ap-grid--2">
                     <div class="field">
                       <label class="label sm" for="ap-link-website">SİTEMİZ</label>
                       <input class="input input--sm mono" type="text" id="ap-link-website" placeholder="http://.../anasayfa" value="http://www.runikmt2.com/anasayfa">
@@ -1718,7 +1718,7 @@ $e = [Page::class, 'e'];
                   <i data-i="monitor"></i> Patcher Canlı Önizleme
                   <span class="badge badge--success" style="font-size:10px;padding:1px 6px;">CANLI</span>
                 </div>
-                <div style="display:flex;gap:6px;align-items:center;">
+                <div class="ap-toolbar">
                   <div class="btn-group" style="display:inline-flex;">
                     <button type="button" class="btn btn--sm btn--secondary is-active" id="ap-preview-mode-frame" title="Tam 1202×702 Metin2 Patcher Penceresi"><i data-i="layout"></i>Tam Patcher (1202×702)</button>
                     <button type="button" class="btn btn--sm btn--ghost" id="ap-preview-mode-raw" title="Yalnızca İframe İçeriği"><i data-i="files"></i>İframe</button>
@@ -1895,8 +1895,8 @@ $e = [Page::class, 'e'];
         </dialog>
 
         <!-- Patcher Interactive Preview Modal (Exact 1202 × 702 px) -->
-        <dialog class="modal modal--xl" id="autopack-preview-modal" style="max-width:1202px;width:1202px;padding:0;background:transparent;border:none;">
-          <div style="width:1202px;height:702px;background:#000;border:2px solid #5a4625;border-radius:4px;overflow:hidden;box-shadow:0 12px 50px rgba(0,0,0,0.95);display:flex;flex-direction:column;justify-content:space-between;font-family:'Segoe UI',sans-serif;margin:0 auto;">
+        <dialog class="modal modal--xl ap-preview-dlg" id="autopack-preview-modal">
+          <div class="ap-preview-canvas" style="width:1202px;height:702px;background:#000;border:2px solid #5a4625;border-radius:4px;overflow:hidden;box-shadow:0 12px 50px rgba(0,0,0,0.95);display:flex;flex-direction:column;justify-content:space-between;font-family:'Segoe UI',sans-serif;margin:0 auto;">
             <!-- Patcher Top Bar (36px) -->
             <div style="height:36px;background:linear-gradient(180deg,#241912 0%,#140d09 100%);border-bottom:1px solid #5a3c1c;display:flex;align-items:center;justify-content:space-between;padding:0 14px;user-select:none;">
               <div style="display:flex;align-items:center;gap:10px;">

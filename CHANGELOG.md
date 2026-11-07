@@ -2,6 +2,20 @@
 
 Sürüm notlarının tamamı `docs/releases/` altında ve GitHub Releases sayfasında tutulur.
 
+## [1.4.1] — Mobil düzen: yatay kayma giderildi
+
+Telefonda sayfanın yana kaymasının sebebi ölçülerek bulundu (başsız Chrome'da 320/360/390/412 px).
+19 görünüm ve tüm modallar dört genişlikte de temiz.
+
+- OtoPack sekme şeridi sarmıyordu ve sayfayı genişletiyordu → kendi içinde kayıyor.
+- Patcher yapılandırmasındaki 3'lü/2'li ızgaralar dar ekranda sütun azaltıyor.
+- Arama kutusunun sabit 260 px genişliği, önizleme araç çubuğunun sarmaması düzeltildi.
+- 1202 × 702 patcher önizlemesi dar ekranda orantılı küçülüyor.
+- Önizleme yüksekliği sabit 550/640 px yerine ölçeğe göre hesaplanıyor.
+- Saniyelik sayaç sayfa arka plandayken duruyor; resize dinleyicisi tek çizim karesine toplandı.
+
+Ayrıntılar: [`docs/releases/v1.4.1.md`](docs/releases/v1.4.1.md)
+
 ## [1.4.0] — Güvenlik denetimi, geri alma yolları ve canlı izleme
 
 **Güvenlik denetimi** (komut enjeksiyonu, yol gezinmesi, yetki haritası, CSRF/oturum, yükleme,
