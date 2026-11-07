@@ -964,6 +964,8 @@ final class Api
              * Onay bekleyen sürümü canlıya almadan test etme: ayrı bir launcher yapılandırması
              * yazılır, oyuncuların gördüğü config'e dokunulmaz.
              */
+            // Yayın klasörü adaylarını bulur: SSH veya Plesk CLI gerekmeden docroot seçimi.
+            'GET autopack/docroot-candidates' => ['perm' => 'settings.manage', 'fn' => fn() => AutoPack::docrootCandidates()],
             'GET autopack/test-config' => ['perm' => 'settings.manage', 'fn' => fn() => AutoPack::testConfigStatus()],
             'POST autopack/test-config' => ['perm' => 'settings.manage', 'fn' => function () use ($in) {
                 try {
@@ -1034,13 +1036,21 @@ final class Api
                 $clientPath = $i->has('client_path') ? $i->str('client_path', 0, 500, 'Client Yolu') : null;
                 $runPath = $i->has('run_path') ? $i->str('run_path', 1, 100, 'Çalıştırma Yolu') : null;
 
-                $saved = AutoPack::saveSettings($patchUrl, $clientPath, $runPath);
+                // Yayın klasörü: patcher'ın web'den servis edildiği dizin.
+                $publicDir = $i->has('public_dir') ? $i->str('public_dir', 0, 500, 'Yayın Klasörü') : null;
+
+                try {
+                    $saved = AutoPack::saveSettings($patchUrl, $clientPath, $runPath, $publicDir);
+                } catch (\RuntimeException $e) {
+                    throw ApiError::validation('public_dir', $e->getMessage());
+                }
                 return [
                     'ok' => true,
                     'message' => 'OtoPack ayarları başarıyla kaydedildi.',
                     'settings' => $saved,
                     'base_url' => AutoPack::getBaseUrl(),
                     'patch_url' => AutoPack::getBaseUrl(),
+                    'public_dir' => AutoPack::publicDir(),
                 ];
             }],
 

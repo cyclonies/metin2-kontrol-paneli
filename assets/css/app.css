@@ -2505,3 +2505,7 @@ code, pre, kbd, .mono, .code-block, .xterm, input.mono, textarea.mono, .b-log, .
 /* Önizleme araç çubuğu: dar ekranda alt satıra iner, taşmaz. */
 .ap-toolbar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; min-width: 0; }
 .ap-toolbar .btn-group { display: inline-flex; flex-wrap: wrap; }
+
+/* Metin kutusu + yanında eylem düğmesi; dar ekranda düğme alt satıra iner. */
+.input-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.input-row .input { flex: 1 1 260px; min-width: 0; }

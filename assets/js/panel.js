@@ -7187,6 +7187,13 @@ async loadCrashes() {
       $('#autopack-file-zip')?.addEventListener('change', e => this.uploadZip(e));
       $('#autopack-btn-publish')?.addEventListener('click', () => this.openPublishModal());
       $('#autopack-btn-activate')?.addEventListener('click', () => this.activatePending());
+      $('#ap-find-docroot')?.addEventListener('click', e => this.findDocroot(e.currentTarget));
+      $('#ap-docroot-list')?.addEventListener('click', e => {
+        const pick = e.target.closest('[data-docroot]');
+        if (!pick) return;
+        $('#ap-set-public-dir').value = pick.dataset.docroot;
+        toast('Klasör seçildi. Kaydetmeyi unutma.', { type: 'info' });
+      });
       $('#ap-test-refresh')?.addEventListener('click', e => this.loadTestConfig(e.currentTarget));
       $('#ap-telem-refresh')?.addEventListener('click', e => this.loadTelemetry(e.currentTarget));
       $('#ap-telem-hours')?.addEventListener('change', () => this.loadTelemetry());
@@ -7677,6 +7684,44 @@ async loadCrashes() {
       } finally {
         if (btn) btn.disabled = false;
       }
+    },
+
+    /**
+     * Yayın klasörü adaylarını bulur.
+     *
+     * Paylaşımlı barındırmada SSH ya da Plesk komut satırı çoğu zaman yoktur; gerek de yok:
+     * panel o sunucuda çalıştığı için kendi mutlak yolunu biliyor ve komşu alan adı
+     * klasörlerini listeleyebiliyor.
+     */
+    async findDocroot(btn) {
+      const box = $('#ap-docroot-list');
+      if (!box) return;
+      await withLoading(btn, async () => {
+        try {
+          const r = await Api.get('autopack/docroot-candidates');
+          const usable = (r.candidates || []).filter(c => c.selectable);
+          box.innerHTML = `
+            <div class="notice">${icon('info')}<div>
+              <div class="muted sm">Panel şurada çalışıyor:</div>
+              <code class="code-block">${esc(r.panel_dir)}</code>
+              <div class="muted sm">${esc(r.hint)}</div>
+            </div></div>
+            ${r.note ? `<div class="notice notice--warning">${icon('alert')}<div>${esc(r.note)}</div></div>` : ''}
+            ${usable.length ? usable.map(c => `<div class="b-art">
+                <span class="b-art__icon">${icon(c.looks_like_patcher ? 'package' : 'folder')}</span>
+                <div class="b-art__main"><strong class="mono">${esc(c.name)}</strong>
+                  <small class="muted mono">${esc(c.path)}</small>
+                  <small class="muted">${c.writable ? 'yazılabilir' : '<b>yazılamıyor</b>'}`
+                  + `${c.looks_like_patcher ? ' · patcher dosyaları var' : ''}`
+                  + `${c.has_index ? ' · web sitesi' : ''}${c.is_current ? ' · <b>şu anki seçim</b>' : ''}</small></div>
+                <div class="b-art__acts">
+                  <button type="button" class="btn btn--secondary btn--sm" data-docroot="${esc(c.path)}"${c.writable ? '' : ' disabled title="Bu klasöre yazılamıyor"'}>${icon('check')}Seç</button>
+                </div>
+              </div>`).join('')
+              : `<div class="log__empty">Kullanılabilir komşu klasör bulunamadı. Patcher için Plesk'ten bir alt alan adı oluşturup (ör. patcher.alanadiniz.com) tekrar deneyin, ya da yolu elle girin.</div>`}`;
+          hydrateIcons(box);
+        } catch (e) { fail(e); }
+      });
     },
 
     /* ---------- test kanalı & telemetri ---------- */
@@ -8318,6 +8363,11 @@ async loadCrashes() {
       if ($('#ap-set-client-path')) $('#ap-set-client-path').value = this.status.client_path || '';
       if ($('#ap-set-patch-url')) $('#ap-set-patch-url').value = this.status.patch_url || this.status.base_url || (window.location.origin + '/');
       if ($('#ap-set-run-path')) $('#ap-set-run-path').value = this.status.run_path || 'metin2client.bin';
+      // Varsayılan (storage içi) klasörü kutuya yazmayız: boş kutu "varsayılanı kullan" demek.
+      if ($('#ap-set-public-dir')) {
+        const pd = this.status.public_dir || '';
+        $('#ap-set-public-dir').value = (pd && !pd.includes('storage/patch/public')) ? pd : '';
+      }
     },
 
     async saveSettings() {
@@ -8328,7 +8378,8 @@ async loadCrashes() {
       const btn = $('#ap-set-save-btn');
       await withLoading(btn, async () => {
         try {
-          const res = await Api.post('autopack/settings', { client_path, patch_url, base_url: patch_url, run_path });
+          const public_dir = ($('#ap-set-public-dir')?.value || '').trim();
+          const res = await Api.post('autopack/settings', { client_path, patch_url, base_url: patch_url, run_path, public_dir });
           if (res.ok) {
             toast(res.message || 'Ayarlar kaydedildi.', { type: 'success' });
             if (this.status) {

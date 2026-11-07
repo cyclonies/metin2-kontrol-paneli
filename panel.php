@@ -1838,6 +1838,15 @@ $e = [Page::class, 'e'];
               </div>
 
               <div class="field" style="margin-bottom:14px;">
+                <label class="label" for="ap-set-public-dir">Yayın Klasörü (Patcher Docroot)</label>
+                <p class="muted sm">Paketlerin yazılacağı, web'den servis edilen klasör. Boş bırakılırsa panelin kendi <code>storage/patch/public</code> dizini kullanılır — orası web'e kapalıdır, oyuncular erişemez.</p>
+                <div class="input-row">
+                  <input class="input mono" type="text" id="ap-set-public-dir" name="public_dir" placeholder="/var/www/vhosts/ornek.com/patcher.ornek.com" value="">
+                  <button type="button" class="btn btn--secondary" id="ap-find-docroot"><i data-i="search"></i>Klasörü bul</button>
+                </div>
+                <div id="ap-docroot-list"></div>
+              </div>
+              <div class="field" style="margin-bottom:14px;">
                 <label class="label" for="ap-set-run-path">Başlatılacak Oyun İkili Dosyası (Run Path)</label>
                 <div class="input-with-icon">
                   <span class="input-icon-left"><i data-i="play"></i></span>

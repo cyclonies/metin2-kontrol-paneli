@@ -2031,6 +2031,127 @@ XML;
     }
 
     /**
+     * Yayın klasörü için aday dizinleri bulur.
+     *
+     * Çoğu paylaşımlı/Plesk kurulumunda SSH ya da `plesk bin` erişimi yoktur, bu yüzden
+     * docroot'u komut satırından öğrenmek mümkün değildir. Buna gerek de yok: panel zaten
+     * o sunucuda çalışıyor ve kendi mutlak yolunu biliyor. Bir üst dizin, aynı aboneliğin
+     * alan adı klasörlerini barındırır; burada taranıp yazılabilirlik ve içerik ipuçlarıyla
+     * birlikte listelenir, kullanıcı tek tıkla seçer.
+     *
+     * @return array<string,mixed>
+     */
+    public static function docrootCandidates(): array
+    {
+        $panelDir = rtrim(str_replace('\\', '/', dirname(__DIR__, 2)), '/');
+        $parent = rtrim(str_replace('\\', '/', dirname($panelDir)), '/');
+        $current = self::publicDir();
+
+        $items = [];
+        $note = '';
+
+        /*
+         * Panel doğrudan aboneliğin altındaysa bir üst dizin alan adı klasörlerini içerir.
+         * httpdocs gibi bir docroot'un altındaysa, asıl alan adı klasörleri bir üstte olur;
+         * o yüzden iki seviye birden taranır.
+         */
+        $roots = [$parent];
+        if (in_array(strtolower(basename($parent)), ['httpdocs', 'public_html', 'www', 'htdocs'], true)) {
+            $roots[] = rtrim(str_replace('\\', '/', dirname($parent)), '/');
+        }
+
+        $entries = [];
+        foreach ($roots as $root) {
+            $list = @scandir($root);
+            if ($list === false) {
+                continue;
+            }
+            foreach ($list as $name) {
+                $entries[] = [$root, $name];
+            }
+        }
+
+        if ($entries === []) {
+            $note = 'Üst dizin okunamadı (büyük olasılıkla open_basedir kısıtlaması). '
+                . 'Yayın klasörünü elle girebilirsiniz.';
+        }
+
+        foreach ($entries as [$root, $name]) {
+            if ($name === '.' || $name === '..' || str_starts_with($name, '.')) {
+                continue;
+            }
+            $path = $root . '/' . $name;
+            if (!is_dir($path)) {
+                continue;
+            }
+
+            // Abonelik altındaki hizmet klasörleri docroot değildir.
+            if (in_array($name, ['logs', 'conf', 'statistics', 'anon_ftp', 'bin', 'etc', 'pd', 'tmp', 'var', 'cgi-bin', '.well-known'], true)) {
+                continue;
+            }
+
+            $isPanel = $path === $panelDir;
+            $hasIndex = is_file($path . '/index.php') || is_file($path . '/index.html');
+            $isPatcher = is_file($path . '/metin2torrent.config.xml')
+                || is_dir($path . '/patch')
+                || str_contains(strtolower($name), 'patch');
+
+            $items[] = [
+                'path' => $path,
+                'name' => $name,
+                'writable' => is_writable($path),
+                'has_index' => $hasIndex,
+                'looks_like_patcher' => $isPatcher,
+                'is_panel' => $isPanel,
+                'is_current' => $path === rtrim(str_replace('\\', '/', $current), '/'),
+                // Panelin kendi klasörü ve kapsayıcı dizinler seçilemez.
+                'selectable' => !$isPanel && self::isSelectablePublicDir($path),
+            ];
+        }
+
+        // Patcher'a benzeyenler önce, sonra yazılabilir olanlar.
+        usort($items, static function ($a, $b) {
+            return [$b['looks_like_patcher'], $b['writable'], $a['name']]
+                <=> [$a['looks_like_patcher'], $a['writable'], $b['name']];
+        });
+
+        return [
+            'ok' => true,
+            'panel_dir' => $panelDir,
+            'parent_dir' => $parent,
+            'current' => $current,
+            'default_dir' => Config::storage(self::PUBLIC_DIR),
+            'candidates' => $items,
+            'note' => $note,
+            'hint' => 'Patcher için ayrı bir alan adı (ör. patcher.' . self::guessDomain($panelDir) . ') '
+                . 'oluşturup onun klasörünü seçmek en temizi. Panelin kendi klasörü seçilemez.',
+        ];
+    }
+
+    /**
+     * Panelin bulunduğu alan adından ana alan adını tahmin eder (yalnızca ipucu metni için).
+     */
+    private static function guessDomain(string $panelDir): string
+    {
+        $name = basename($panelDir);
+        $parts = explode('.', $name);
+        return count($parts) >= 2 ? implode('.', array_slice($parts, -2)) : 'ornek.com';
+    }
+
+    /**
+     * assertSafePublicDir()'in istisna atmayan hâli: listeleme sırasında kullanılır.
+     */
+    private static function isSelectablePublicDir(string $dir): bool
+    {
+        try {
+            self::assertSafePublicDir($dir);
+            return true;
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    /**
      * Yayın klasörünün güvenli bir yer olduğunu doğrular.
      *
      * Bu klasöre index.html yazılır, sürüm klasörleri açılır ve iptal durumunda silinir.
