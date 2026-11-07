@@ -1,0 +1,1092 @@
+<?php
+/*
+ * Kontrol Merkezi — Metin2 Sunucu Paneli
+ * OtoPack Dağıtım Merkezi (AutoPack Studio)
+ */
+declare(strict_types=1);
+
+namespace M2;
+
+use RuntimeException;
+use Throwable;
+
+final class AutoPack
+{
+    public const STAGING_DIR = 'patch/staging';
+    public const PUBLIC_DIR = 'patch/public';
+    public const HISTORY_DIR = 'patch/history';
+    public const STATE_FILE = 'patch/state.json';
+
+    /**
+     * Dizinlerin varlığını doğrular ve oluşturur.
+     */
+    public static function initDirectories(): void
+    {
+        $dirs = [
+            Config::storage(self::STAGING_DIR),
+            Config::storage(self::PUBLIC_DIR),
+            Config::storage(self::HISTORY_DIR),
+            Config::storage(self::PUBLIC_DIR . '/patch'),
+        ];
+        foreach ($dirs as $d) {
+            if (!is_dir($d)) {
+                @mkdir($d, 0755, true);
+            }
+        }
+    }
+
+    /**
+     * LZO CLI binary yolunu döner (Windows: app/bin/mt2lz.exe).
+     */
+    public static function getBinPath(): string
+    {
+        $root = dirname(__DIR__, 2);
+        $winBin = $root . '/app/bin/mt2lz.exe';
+        if (DIRECTORY_SEPARATOR === '\\' && is_file($winBin)) {
+            return $winBin;
+        }
+        $linuxBin = $root . '/app/bin/mt2lz';
+        if (is_file($linuxBin)) {
+            return $linuxBin;
+        }
+        return $winBin;
+    }
+
+    /**
+     * Tek bir dosyayı LZO1X formatında sıkıştırır ve 4-baytlık Metin2 başlığı ekler.
+     *
+     * @return array{ok: bool, crc32: string, real_size: int, lz_size: int}
+     */
+    public static function compressFile(string $inputPath, string $outputPath): array
+    {
+        if (!is_file($inputPath)) {
+            throw new RuntimeException("Girdi dosyası bulunamadı: {$inputPath}");
+        }
+
+        $outDir = dirname($outputPath);
+        if (!is_dir($outDir)) {
+            @mkdir($outDir, 0755, true);
+        }
+
+        $bin = self::getBinPath();
+        if (is_file($bin)) {
+            $cmd = escapeshellarg($bin) . ' compress ' . escapeshellarg($inputPath) . ' ' . escapeshellarg($outputPath);
+            $output = shell_exec($cmd);
+            if ($output) {
+                $res = json_decode(trim($output), true);
+                if (is_array($res) && !empty($res['ok'])) {
+                    return [
+                        'ok' => true,
+                        'crc32' => (string) $res['crc32'],
+                        'real_size' => (int) $res['real_size'],
+                        'lz_size' => (int) $res['lz_size'],
+                    ];
+                }
+            }
+        }
+
+        // Fallback: Python veya saf kopyalama kontrolü
+        throw new RuntimeException("LZO sıkıştırıcı çalıştırılamadı: {$bin}");
+    }
+
+    /**
+     * Dosyanın CRC32 ve bayt boyutunu hesaplar.
+     */
+    public static function calcCrc32(string $filePath): array
+    {
+        if (!is_file($filePath)) {
+            throw new RuntimeException("Dosya bulunamadı: {$filePath}");
+        }
+        $bin = self::getBinPath();
+        if (is_file($bin)) {
+            $cmd = escapeshellarg($bin) . ' crc32 ' . escapeshellarg($filePath);
+            $output = shell_exec($cmd);
+            if ($output) {
+                $res = json_decode(trim($output), true);
+                if (is_array($res) && !empty($res['ok'])) {
+                    return [
+                        'crc32' => (string) $res['crc32'],
+                        'size' => (int) $res['size'],
+                    ];
+                }
+            }
+        }
+
+        // PHP native fallback (crc32)
+        $size = filesize($filePath);
+        $crc = hash_file('crc32b', $filePath);
+        return [
+            'crc32' => strtolower($crc),
+            'size' => $size !== false ? $size : 0,
+        ];
+    }
+
+    /**
+     * Staging (hazırlık) klasöründeki dosyaları aktif crclist ile kıyaslayarak tarar.
+     */
+    public static function scanStaging(): array
+    {
+        self::initDirectories();
+        $stagingDir = Config::storage(self::STAGING_DIR);
+        $activeCrclist = self::getActiveCrclist();
+
+        $files = [];
+        $added = 0;
+        $modified = 0;
+        $unchanged = 0;
+        $totalBytes = 0;
+
+        if (is_dir($stagingDir)) {
+            $iterator = new \RecursiveIteratorIterator(
+                new \RecursiveDirectoryIterator($stagingDir, \FilesystemIterator::SKIP_DOTS)
+            );
+
+            foreach ($iterator as $item) {
+                if (!$item->isFile()) {
+                    continue;
+                }
+                $fullPath = $item->getPathname();
+                $relPath = str_replace('\\', '/', substr($fullPath, strlen($stagingDir) + 1));
+                
+                // Sistem ve geçici dosyaları yoksay
+                if (str_starts_with($relPath, '.') || str_ends_with($relPath, '.tmp')) {
+                    continue;
+                }
+
+                $meta = self::calcCrc32($fullPath);
+                $crc = $meta['crc32'];
+                $size = $meta['size'];
+                $totalBytes += $size;
+
+                $status = 'new';
+                if (isset($activeCrclist[$relPath])) {
+                    if ($activeCrclist[$relPath]['crc32'] === $crc && $activeCrclist[$relPath]['size'] === $size) {
+                        $status = 'unchanged';
+                        $unchanged++;
+                    } else {
+                        $status = 'modified';
+                        $modified++;
+                    }
+                } else {
+                    $added++;
+                }
+
+                $files[$relPath] = [
+                    'path' => $relPath,
+                    'size' => $size,
+                    'size_fmt' => self::formatBytes($size),
+                    'crc32' => $crc,
+                    'status' => $status,
+                    'mtime' => $item->getMTime(),
+                ];
+            }
+        }
+
+        // Silinen dosyalar
+        $deleted = 0;
+        foreach ($activeCrclist as $path => $oldItem) {
+            if (!isset($files[$path])) {
+                $deleted++;
+                $files[$path] = [
+                    'path' => $path,
+                    'size' => $oldItem['size'],
+                    'size_fmt' => self::formatBytes($oldItem['size']),
+                    'crc32' => $oldItem['crc32'],
+                    'status' => 'deleted',
+                    'mtime' => 0,
+                ];
+            }
+        }
+
+        ksort($files);
+
+        return [
+            'files' => array_values($files),
+            'summary' => [
+                'total_files' => count($files) - $deleted,
+                'added' => $added,
+                'modified' => $modified,
+                'unchanged' => $unchanged,
+                'deleted' => $deleted,
+                'total_bytes' => $totalBytes,
+                'total_size_fmt' => self::formatBytes($totalBytes),
+                'has_changes' => ($added > 0 || $modified > 0 || $deleted > 0),
+            ],
+        ];
+    }
+
+    public static function getClientPath(): string
+    {
+        $default = 'C:\\Users\\Ozan\\Desktop\\İşler\\anka2_v5.0_Stable\\Client';
+        $state = self::getState();
+        if (!empty($state['client_path']) && is_dir($state['client_path'])) {
+            return (string) $state['client_path'];
+        }
+        try {
+            $saved = trim((string) Settings::get('autopack_client_path'));
+            if ($saved !== '' && is_dir($saved)) {
+                return $saved;
+            }
+        } catch (\Throwable) {}
+        return $default;
+    }
+
+    /**
+     * Geliştirme Client klasöründen değişen/güncellenen dosyaları staging'e çeker.
+     */
+    public static function syncFromClient(?string $clientPath = null): array
+    {
+        self::initDirectories();
+        $targetDir = trim($clientPath ?? '');
+        if ($targetDir === '') {
+            $targetDir = self::getClientPath();
+        }
+        if (!is_dir($targetDir)) {
+            throw new RuntimeException("Belirtilen Metin2 Client klasörü bulunamadı: {$targetDir}");
+        }
+
+        $stagingDir = Config::storage(self::STAGING_DIR);
+        $copied = [];
+        $ignoredPatterns = [
+            'temp', 'screenshot', 'syserr.txt', 'syslog.txt',
+            '.log', '.tmp', '.dmp', 'desktop.ini', 'thumbs.db',
+        ];
+
+        $iterator = new \RecursiveIteratorIterator(
+            new \RecursiveDirectoryIterator($targetDir, \FilesystemIterator::SKIP_DOTS)
+        );
+
+        foreach ($iterator as $item) {
+            if (!$item->isFile()) {
+                continue;
+            }
+            $fullPath = $item->getPathname();
+            $rel = str_replace('\\', '/', substr($fullPath, strlen($targetDir) + 1));
+
+            // İhmal filtreleri
+            $lower = strtolower($rel);
+            $skip = false;
+            foreach ($ignoredPatterns as $ign) {
+                if (str_contains($lower, $ign)) {
+                    $skip = true;
+                    break;
+                }
+            }
+            if ($skip) {
+                continue;
+            }
+
+            // Yalnızca pack ve ana istemci dosyaları
+            if (!str_starts_with($rel, 'pack/') && !in_array($rel, ['metin2client.bin', 'config.exe', 'mss32.dll', 'devil.dll', 'granny2.dll'], true)) {
+                // Diğer dll veya klasörler isteğe göre alınabilir
+                if (!str_ends_with($rel, '.dll') && !str_ends_with($rel, '.exe') && !str_ends_with($rel, '.bin')) {
+                    continue;
+                }
+            }
+
+            $dest = $stagingDir . '/' . $rel;
+            $destDir = dirname($dest);
+            if (!is_dir($destDir)) {
+                @mkdir($destDir, 0755, true);
+            }
+
+            // Dosya boyut veya mtime farklıysa kopyala
+            if (!is_file($dest) || filesize($dest) !== $item->getSize() || filemtime($dest) < $item->getMTime()) {
+                copy($fullPath, $dest);
+                $copied[] = $rel;
+            }
+        }
+
+        $state = self::getState();
+        $state['client_path'] = $targetDir;
+        self::saveState($state);
+        try {
+            Settings::set('autopack_client_path', $targetDir);
+        } catch (\Throwable) {}
+
+        return [
+            'ok' => true,
+            'client_path' => $targetDir,
+            'synced_count' => count($copied),
+            'synced_files' => $copied,
+        ];
+    }
+
+    /**
+     * Staging'deki dosyaları paketleyip LZO .lz ve crclist üreterek canlıya alır.
+     */
+    public static function publish(string $targetVersion, string $changelog = '', array $actor = []): array
+    {
+        self::initDirectories();
+        $targetVersion = trim($targetVersion);
+        if ($targetVersion === '' || !preg_match('/^[0-9]+(\.[0-9]+){1,3}$/', $targetVersion)) {
+            throw new RuntimeException("Geçersiz sürüm numarası: '{$targetVersion}'. Örnek: 0.0.0.2");
+        }
+
+        $stagingDir = Config::storage(self::STAGING_DIR);
+        $publicDir = Config::storage(self::PUBLIC_DIR);
+        $verDir = $publicDir . '/' . $targetVersion;
+        $historyDir = Config::storage(self::HISTORY_DIR);
+
+        if (!is_dir($stagingDir)) {
+            throw new RuntimeException("Yayınlanacak dosya bulunamadı. Staging klasörü boş.");
+        }
+
+        if (!is_dir($verDir)) {
+            @mkdir($verDir, 0755, true);
+        }
+
+        $state = self::getState();
+        $prevVersion = (string) ($state['active_version'] ?? '0.0.0.0');
+        $prevVerDir = $publicDir . '/' . $prevVersion;
+
+        $scan = self::scanStaging();
+        $crclistLines = [];
+        $compressedCount = 0;
+        $reusedCount = 0;
+        $totalLzBytes = 0;
+        $totalRealBytes = 0;
+
+        foreach ($scan['files'] as $f) {
+            if ($f['status'] === 'deleted') {
+                continue; // Silinen dosya yeni crclist'e girmez, patcher dosyayı es geçer veya siler
+            }
+            $rel = $f['path'];
+            $srcFile = $stagingDir . '/' . $rel;
+            $dstLz = $verDir . '/' . $rel . '.lz';
+            $dstLzDir = dirname($dstLz);
+            if (!is_dir($dstLzDir)) {
+                @mkdir($dstLzDir, 0755, true);
+            }
+
+            $crc = $f['crc32'];
+            $size = $f['size'];
+            $totalRealBytes += $size;
+
+            // Eğer dosya değişmemişse ve önceki sürümün .lz'si varsa doğrudan kopyala/yeniden kullan
+            $prevLz = $prevVerDir . '/' . $rel . '.lz';
+            if ($f['status'] === 'unchanged' && is_file($prevLz)) {
+                if (!is_file($dstLz)) {
+                    copy($prevLz, $dstLz);
+                }
+                $lzSize = filesize($dstLz);
+                $totalLzBytes += ($lzSize !== false ? $lzSize : 0);
+                $reusedCount++;
+            } else {
+                // Yeni veya değişmiş dosya: LZO sıkıştırması uygula
+                $comp = self::compressFile($srcFile, $dstLz);
+                $totalLzBytes += $comp['lz_size'];
+                $compressedCount++;
+            }
+
+            // crclist satır formatı: <crc32> <real_size> 0 0 <rel_path>
+            $crclistLines[] = sprintf("%s %u 0 0 %s", $crc, $size, $rel);
+        }
+
+        // 1. crclist dosyasını yaz
+        $crclistContent = implode("\r\n", $crclistLines) . "\r\n";
+        file_put_contents($verDir . '/crclist', $crclistContent);
+
+        // 2. metin2torrent.config.xml dosyasını güncelle
+        $baseUrl = self::getBaseUrl();
+        $configXml = self::generateConfigXml($baseUrl, $targetVersion);
+        file_put_contents($publicDir . '/metin2torrent.config.xml', $configXml);
+
+        // 3. Durumu ve sürüm geçmişini kaydet
+        $snapshot = [
+            'version' => $targetVersion,
+            'prev_version' => $prevVersion,
+            'published_at' => time(),
+            'published_date' => date('d/m/Y H:i:s'),
+            'actor' => $actor['username'] ?? 'sistem',
+            'changelog' => $changelog,
+            'total_files' => count($crclistLines),
+            'compressed_count' => $compressedCount,
+            'reused_count' => $reusedCount,
+            'total_real_bytes' => $totalRealBytes,
+            'total_lz_bytes' => $totalLzBytes,
+            'config_url' => $baseUrl . 'metin2torrent.config.xml',
+        ];
+
+        file_put_contents($historyDir . '/' . $targetVersion . '.json', json_encode($snapshot, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+
+        $state['active_version'] = $targetVersion;
+        $state['last_published_at'] = time();
+        $state['history'] = array_slice(array_merge([$snapshot], $state['history'] ?? []), 0, 50);
+        self::saveState($state);
+
+        try {
+            Audit::log('autopack_published', $actor, "v{$targetVersion}", [
+                'files' => count($crclistLines),
+                'compressed' => $compressedCount,
+                'changelog' => $changelog,
+            ]);
+        } catch (\Throwable) {}
+
+        return [
+            'ok' => true,
+            'version' => $targetVersion,
+            'total_files' => count($crclistLines),
+            'compressed' => $compressedCount,
+            'reused' => $reusedCount,
+            'real_size_fmt' => self::formatBytes($totalRealBytes),
+            'lz_size_fmt' => self::formatBytes($totalLzBytes),
+            'message' => "AutoPack v{$targetVersion} sürümü başarıyla yayınlandı. Patcher anında güncellemeleri çekebilir.",
+        ];
+    }
+
+    /**
+     * Önceki bir AutoPack sürümüne anında geri dönüş yapar (Rollback).
+     */
+    public static function rollback(string $targetVersion, array $actor = []): array
+    {
+        self::initDirectories();
+        $historyDir = Config::storage(self::HISTORY_DIR);
+        $publicDir = Config::storage(self::PUBLIC_DIR);
+        $snapFile = $historyDir . '/' . $targetVersion . '.json';
+
+        if (!is_file($snapFile)) {
+            throw new RuntimeException("Geri alınacak sürüm kaydı bulunamadı: {$targetVersion}");
+        }
+
+        $verDir = $publicDir . '/' . $targetVersion;
+        if (!is_file($verDir . '/crclist')) {
+            throw new RuntimeException("Sürüme ait crclist dosyası mevcut değil: {$targetVersion}");
+        }
+
+        $baseUrl = self::getBaseUrl();
+        $configXml = self::generateConfigXml($baseUrl, $targetVersion);
+        file_put_contents($publicDir . '/metin2torrent.config.xml', $configXml);
+
+        $state = self::getState();
+        $state['active_version'] = $targetVersion;
+        self::saveState($state);
+
+        try {
+            Audit::log('autopack_rollback', $actor, "v{$targetVersion}", [
+                'reverted_to' => $targetVersion,
+            ]);
+        } catch (\Throwable) {}
+
+        return [
+            'ok' => true,
+            'version' => $targetVersion,
+            'message' => "AutoPack aktif sürümü başarıyla v{$targetVersion} noktasına geri alındı.",
+        ];
+    }
+
+    /**
+     * Aktif crclist dosyasını ayrıştırıp dizi olarak döner.
+     */
+    public static function getActiveCrclist(): array
+    {
+        $state = self::getState();
+        $activeVer = (string) ($state['active_version'] ?? '');
+        if ($activeVer === '') {
+            return [];
+        }
+
+        $crclistPath = Config::storage(self::PUBLIC_DIR . '/' . $activeVer . '/crclist');
+        if (!is_file($crclistPath)) {
+            return [];
+        }
+
+        $content = file_get_contents($crclistPath);
+        if ($content === false) {
+            return [];
+        }
+
+        $items = [];
+        $lines = explode("\n", str_replace("\r", "", $content));
+        foreach ($lines as $line) {
+            $line = trim($line);
+            if ($line === '') {
+                continue;
+            }
+            $parts = preg_split('/\s+/', $line, 5);
+            if (count($parts) >= 5) {
+                $items[$parts[4]] = [
+                    'crc32' => strtolower($parts[0]),
+                    'size' => (int) $parts[1],
+                    'path' => $parts[4],
+                ];
+            }
+        }
+        return $items;
+    }
+
+    /**
+     * Patcher'ın haber sayfasını (patch/index.html) döner veya varsayılanı üretir.
+     */
+    /**
+     * Patcher görsellerini (logo, arka, sag, sol, you, face) kaydeder.
+     */
+    public static function saveImage(string $targetName, array $file): array
+    {
+        self::initDirectories();
+        $allowed = ['logo', 'arka', 'sag', 'sol', 'you', 'face'];
+        $clean = strtolower(trim($targetName));
+        if (!in_array($clean, $allowed, true)) {
+            throw new RuntimeException("Geçersiz görsel adı: {$clean}");
+        }
+
+        $tmp = $file['tmp_name'] ?? '';
+        $orig = $file['name'] ?? '';
+        $err = $file['error'] ?? UPLOAD_ERR_NO_FILE;
+
+        if ($err !== UPLOAD_ERR_OK || !is_uploaded_file($tmp)) {
+            throw new RuntimeException("Dosya yüklenirken hata oluştu.");
+        }
+
+        $ext = strtolower(pathinfo($orig, PATHINFO_EXTENSION));
+        if (!in_array($ext, ['png', 'jpg', 'jpeg', 'gif', 'webp'], true)) {
+            throw new RuntimeException("Yalnızca resim dosyaları (.png, .jpg, .webp) yüklenebilir.");
+        }
+
+        $imagesDir = Config::storage(self::PUBLIC_DIR . '/patch/images');
+        if (!is_dir($imagesDir)) {
+            @mkdir($imagesDir, 0755, true);
+        }
+
+        $targetExt = in_array($clean, ['logo', 'you', 'face'], true) ? 'png' : 'jpg';
+        $dest = $imagesDir . '/' . $clean . '.' . $targetExt;
+        if (!move_uploaded_file($tmp, $dest)) {
+            copy($tmp, $dest);
+        }
+
+        return [
+            'ok' => true,
+            'name' => basename($dest),
+            'url' => '/patch/patch/images/' . basename($dest) . '?t=' . time(),
+        ];
+    }
+
+    public static function saveImageBase64(string $targetName, string $dataUrl): array
+    {
+        self::initDirectories();
+        $allowed = ['logo', 'arka', 'sag', 'sol', 'you', 'face'];
+        $clean = strtolower(trim($targetName));
+        if (!in_array($clean, $allowed, true)) {
+            throw new RuntimeException("Geçersiz görsel adı: {$clean}");
+        }
+
+        if (preg_match('/^data:image\/(\w+);base64,(.+)$/', $dataUrl, $matches)) {
+            $binary = base64_decode($matches[2]);
+        } else {
+            throw new RuntimeException("Geçersiz resim verisi.");
+        }
+
+        $imagesDir = Config::storage(self::PUBLIC_DIR . '/patch/images');
+        if (!is_dir($imagesDir)) {
+            @mkdir($imagesDir, 0755, true);
+        }
+
+        $targetExt = in_array($clean, ['logo', 'you', 'face'], true) ? 'png' : 'jpg';
+        $dest = $imagesDir . '/' . $clean . '.' . $targetExt;
+        file_put_contents($dest, $binary);
+
+        return [
+            'ok' => true,
+            'name' => basename($dest),
+            'url' => '/patch/patch/images/' . basename($dest) . '?t=' . time(),
+        ];
+    }
+
+    public static function getNews(): array
+    {
+        self::initDirectories();
+        $newsFile = Config::storage(self::PUBLIC_DIR . '/patch/index.html');
+        $configFile = Config::storage(self::PUBLIC_DIR . '/patch/news_data.json');
+
+        if (is_file($configFile)) {
+            $data = json_decode((string) file_get_contents($configFile), true);
+            if (is_array($data)) {
+                return $data;
+            }
+        }
+
+        // Varsayılan resmi Metin2 temalı haber yapısı
+        return [
+            'title' => 'Test Metin2 — Resmi Duyuru & Güncelleme Merkezi',
+            'server_name' => Brand::NAME,
+            'badge' => 'Yeni Güncelleme Yayında',
+            'articles' => [
+                [
+                    'title' => 'Şan ve Şöhret İçin Savaş Başladı!',
+                    'date' => date('d/m/Y'),
+                    'tag' => 'Etkinlik',
+                    'desc' => 'Efsanevi krallık savaşları ve yeni zindanlar açıldı. Oyuna giriş yaparak maceraya katılın!',
+                    'image' => 'assets/img/news1.jpg',
+                ],
+                [
+                    'title' => 'Haftalık Bakım ve İyileştirmeler Tamamlandı',
+                    'date' => date('d/m/Y'),
+                    'tag' => 'Güncelleme',
+                    'desc' => 'Oyun içi kararlılık güncellemeleri ve koruma yamaları uygulandı.',
+                    'image' => 'assets/img/news2.jpg',
+                ],
+            ],
+        ];
+    }
+
+    /**
+     * Patcher haber sayfasını (HTML ve JSON) kaydeder.
+     */
+    public static function saveNews(array $newsData): bool
+    {
+        self::initDirectories();
+        $publicDir = Config::storage(self::PUBLIC_DIR . '/patch');
+        file_put_contents($publicDir . '/news_data.json', json_encode($newsData, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
+
+        $html = self::renderNewsHtml($newsData);
+        return file_put_contents($publicDir . '/index.html', $html) !== false;
+    }
+
+    /**
+     * Patcher iframe'i için karanlık Metin2 tasarımlı HTML üretir.
+     */
+    public static function renderNewsHtml(array $d): string
+    {
+        $skin = (string) ($d['skin'] ?? 'official');
+
+        // Kullanıcı kendi özel HTML kodunu verdiyse doğrudan onu sun
+        if ($skin === 'custom' && !empty($d['custom_html'])) {
+            return (string) $d['custom_html'];
+        }
+
+        $serverName = htmlspecialchars($d['server_name'] ?? Brand::NAME, ENT_QUOTES, 'UTF-8');
+        $serverStatus = htmlspecialchars($d['server_status'] ?? $d['badge'] ?? 'ONLINE (Kararlı)', ENT_QUOTES, 'UTF-8');
+        $bannerTitle = htmlspecialchars($d['banner_title'] ?? 'ŞAN VE ŞÖHRET İÇİN SAVAŞ!', ENT_QUOTES, 'UTF-8');
+        $bannerDesc = htmlspecialchars($d['banner_desc'] ?? 'Efsanevi krallık savaşları ve yeni zindanlar açıldı.', ENT_QUOTES, 'UTF-8');
+        $bannerLink = htmlspecialchars($d['banner_link'] ?? '#', ENT_QUOTES, 'UTF-8');
+        $items = $d['items'] ?? $d['articles'] ?? [];
+
+        if ($skin === 'modern') {
+            return self::renderModernSkin($serverName, $serverStatus, $bannerTitle, $bannerDesc, $bannerLink, $items);
+        }
+        if ($skin === 'minimal') {
+            return self::renderMinimalSkin($serverName, $serverStatus, $bannerTitle, $bannerDesc, $bannerLink, $items);
+        }
+        $links = (array)($d['links'] ?? []);
+        $secondTitle = (string)($d['second_title'] ?? '');
+        $secondDesc = (string)($d['second_desc'] ?? '');
+        return self::renderOfficialSkin($serverName, $serverStatus, $bannerTitle, $bannerDesc, $bannerLink, $items, $links, $secondTitle, $secondDesc);
+    }
+
+    /**
+     * Orijinal Metin2 Resmi TorrentPatcher Teması (1202 x 702 px)
+     */
+    public static function renderOfficialSkin(string $serverName, string $serverStatus, string $bannerTitle, string $bannerDesc, string $bannerLink, array $items, array $links = [], string $secondTitle = '', string $secondDesc = ''): string
+    {
+        $time = time();
+        $bannerTitle = htmlspecialchars($bannerTitle !== '' ? $bannerTitle : 'Şan ve şöhret için savaş!', ENT_QUOTES, 'UTF-8');
+        $bannerDesc = htmlspecialchars($bannerDesc !== '' ? $bannerDesc : 'Güney kesimlerinin efsaneleşmiş savaşlarından kendini kurtarabilecek misin? Herkes kendi topraklarının peşinde! Bu rekabette avcı mı olacaksın yoksa avlanan mı?', ENT_QUOTES, 'UTF-8');
+        
+        $secondTitle = htmlspecialchars($secondTitle !== '' ? $secondTitle : (string)($items[0]['title'] ?? "{$serverName}'ye Hoş Geldiniz!"), ENT_QUOTES, 'UTF-8');
+        $secondDesc = htmlspecialchars($secondDesc !== '' ? $secondDesc : (string)($items[0]['desc'] ?? $items[0]['date'] ?? 'Efsanevi rekabette çan sesleri duyulmaya başladı!'), ENT_QUOTES, 'UTF-8');
+
+        $accLink = htmlspecialchars($links['account'] ?? '#', ENT_QUOTES, 'UTF-8');
+        $eventLink = htmlspecialchars($links['events'] ?? '#', ENT_QUOTES, 'UTF-8');
+        $regLink = htmlspecialchars($links['register'] ?? '#', ENT_QUOTES, 'UTF-8');
+        $siteLink = htmlspecialchars($links['website'] ?? '#', ENT_QUOTES, 'UTF-8');
+        $wikiLink = htmlspecialchars($links['wiki'] ?? '#', ENT_QUOTES, 'UTF-8');
+        $supLink = htmlspecialchars($links['support'] ?? '#', ENT_QUOTES, 'UTF-8');
+        $blogLink = htmlspecialchars($links['blog'] ?? '#', ENT_QUOTES, 'UTF-8');
+        $ytLink = htmlspecialchars($links['youtube'] ?? '#', ENT_QUOTES, 'UTF-8');
+        $fbLink = htmlspecialchars($links['facebook'] ?? '#', ENT_QUOTES, 'UTF-8');
+
+        return <<<HTML
+<!DOCTYPE html>
+<html lang="tr" dir="ltr">
+<head>
+    <meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{$serverName}</title>
+    <link rel="stylesheet" href="css/style.css">
+    <style>
+      * { box-sizing: border-box; }
+      html, body {
+        overflow: hidden;
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100vh;
+        background: #000 url('images/arka.jpg?v={$time}') no-repeat center top;
+        font-family: 'Segoe UI', Tahoma, Arial, sans-serif;
+        user-select: none;
+      }
+      #content_wrapper {
+        width: 1057px;
+        height: 548px;
+        margin: 0 auto;
+        position: relative;
+      }
+      #logo_wrapper {
+        padding-top: 6px;
+      }
+      .navi li {
+        display: inline;
+        list-style-type: none;
+        margin: 0 15px 0 0;
+      }
+      .navi a {
+        color: #f4cc6a;
+        text-decoration: none;
+        font-weight: bold;
+        transition: color 0.15s;
+      }
+      .navi a:hover {
+        color: #fff9d5;
+        text-shadow: 0 0 6px rgba(244,204,106,0.6);
+      }
+      #navi_wrapper1 {
+        border-bottom: 1px solid #7a4e21;
+        margin-top: 10px;
+        width: 584px;
+      }
+      #navi_wrapper1 li {
+        font-size: 20px;
+      }
+      #navi_wrapper2 {
+        width: 584px;
+        float: left;
+        margin-top: 4px;
+      }
+      #navi_wrapper2 li {
+        font-size: 14px;
+      }
+      #navi2 img {
+        position: relative;
+        top: 3px;
+        border: 0;
+        vertical-align: middle;
+      }
+      .clearfix:after {
+        content: ".";
+        clear: both;
+        display: block;
+        visibility: hidden;
+        height: 0;
+      }
+      .panel_wrapper {
+        position: relative;
+        text-align: center;
+        width: 100%;
+        margin-top: 20px;
+      }
+      .panel_wrapper ul {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        display: flex;
+        gap: 12px;
+        justify-content: center;
+      }
+      .panel_wrapper ul li.panel {
+        height: 309px;
+        list-style-type: none;
+        overflow: hidden;
+        border: 1px solid #716c5a;
+        padding: 2px;
+        background: #0c0602;
+        position: relative;
+        box-shadow: 0 4px 15px rgba(0,0,0,0.8);
+      }
+      .panel_wrapper ul li.panel img {
+        display: block;
+        object-fit: cover;
+      }
+      .panel_wrapper .caption {
+        background: rgba(0,0,0,0.72);
+        bottom: 0;
+        left: 0;
+        right: 0;
+        padding: 12px 18px 16px;
+        position: absolute;
+        height: 115px;
+        text-align: center;
+        box-sizing: border-box;
+      }
+      .caption h3 {
+        text-transform: uppercase;
+        color: #fff;
+        font-size: 15px;
+        margin: 0 0 6px;
+        font-weight: 800;
+        letter-spacing: 0.5px;
+        text-shadow: 1px 1px 2px #000;
+      }
+      .caption p {
+        color: #eaeaea;
+        font-size: 12px;
+        line-height: 1.45;
+        margin: 0;
+      }
+    </style>
+</head>
+<body>
+    <div id="content_wrapper">
+        <div id="logo_wrapper">
+            <img src="images/logo.png?v={$time}" alt="{$serverName}" width="400" height="96">
+        </div>
+        <div id="navi_wrapper1">
+            <ul id="navi1" class="navi">
+                <li class="first_li"><a href="{$accLink}" target="_blank">HESABIM</a></li>
+                <li><a href="{$eventLink}" target="_blank">ETKİNLİKLER</a></li>
+                <li><a href="{$regLink}" target="_blank">KAYIT OL</a></li>
+            </ul>
+        </div>
+        <div class="clearfix">
+            <div id="navi_wrapper2">
+                <ul id="navi2" class="navi">
+                    <li><a href="{$siteLink}" target="_blank">SİTEMİZ</a></li>
+                    <li><a href="{$wikiLink}" target="_blank">WİKİ</a></li>
+                    <li><a href="{$supLink}" target="_blank">DESTEK</a></li>
+                    <li><a href="{$blogLink}" target="_blank">BLOG</a></li>
+                    <li><a href="{$ytLink}" target="_blank">YOUTUBE <img src="images/you.png?v={$time}" alt="YOUTUBE" width="15" height="15"></a></li>
+                    <li><a href="{$fbLink}" target="_blank">FACEBOOK <img src="images/face.png?v={$time}" alt="FACEBOOK" width="15" height="15"></a></li>
+                </ul>
+            </div>
+        </div>
+        <div id="double-single" class="panel_wrapper">
+            <ul class="clearfix">
+                <li class="panel" style="width: 682px;">
+                    <img src="images/sag.jpg?v={$time}" width="682" height="309" alt="{$bannerTitle}">
+                    <div class="caption">
+                        <h3>{$bannerTitle}</h3>
+                        <p>{$bannerDesc}</p>
+                    </div>
+                </li>
+                <li class="panel" style="width: 341px;">
+                    <img src="images/sol.jpg?v={$time}" width="341" height="309" alt="{$secondTitle}">
+                    <div class="caption">
+                        <h3>{$secondTitle}</h3>
+                        <p>{$secondDesc}</p>
+                    </div>
+                </li>
+            </ul>
+        </div>
+    </div>
+</body>
+</html>
+HTML;
+    }
+
+    /**
+     * Modern Siber-Alev NextGen Teması (1202 x 702 px)
+     */
+    public static function renderModernSkin(string $serverName, string $serverStatus, string $bannerTitle, string $bannerDesc, string $bannerLink, array $items): string
+    {
+        $cards = '';
+        foreach ($items as $it) {
+            $title = htmlspecialchars((string) ($it['title'] ?? ''), ENT_QUOTES, 'UTF-8');
+            $date = htmlspecialchars((string) ($it['date'] ?? ''), ENT_QUOTES, 'UTF-8');
+            $cards .= <<<CARD
+            <div class="cyber-card">
+              <div class="cyber-date">{$date}</div>
+              <div class="cyber-title">{$title}</div>
+            </div>
+CARD;
+        }
+
+        return <<<HTML
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8">
+  <title>{$serverName} — NextGen</title>
+  <style>
+    * { margin:0; padding:0; box-sizing:border-box; }
+    body {
+      background: #090a0f radial-gradient(circle at 50% 0%, #1e1338 0%, #090a0f 70%);
+      color: #f1f5f9;
+      font-family: 'Inter', system-ui, sans-serif;
+      height: 100vh;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 24px;
+      border: 1px solid rgba(139, 92, 246, 0.3);
+    }
+    .cyber-head { display:flex; justify-content:space-between; align-items:center; }
+    .cyber-logo { font-size: 24px; font-weight: 900; background: linear-gradient(135deg, #a855f7, #ec4899); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+    .cyber-status { background: rgba(168,85,247,0.15); border: 1px solid #a855f7; color: #d8b4fe; font-size: 11px; padding: 4px 12px; border-radius: 9999px; }
+    .cyber-body { display: grid; grid-template-columns: 1.5fr 1fr; gap: 20px; flex: 1; margin: 20px 0; }
+    .cyber-hero {
+      background: linear-gradient(180deg, rgba(30,27,75,0.7), rgba(15,13,35,0.9));
+      border: 1px solid rgba(139,92,246,0.3);
+      border-radius: 12px;
+      padding: 24px;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+    }
+    .cyber-hero h2 { font-size: 22px; margin-bottom: 8px; color: #fff; }
+    .cyber-hero p { color: #94a3b8; font-size: 13px; line-height: 1.5; margin-bottom: 16px; }
+    .cyber-btn { background: #8b5cf6; color: #fff; padding: 8px 18px; border-radius: 6px; text-decoration: none; align-self: flex-start; font-weight: 600; font-size: 12px; }
+    .cyber-news { display: flex; flex-direction: column; gap: 10px; }
+    .cyber-card { background: rgba(30,41,59,0.5); border: 1px solid rgba(148,163,184,0.15); border-radius: 8px; padding: 12px; }
+    .cyber-date { font-size: 10px; color: #a855f7; font-weight: 700; margin-bottom: 4px; }
+    .cyber-title { font-size: 13px; font-weight: 600; }
+    .cyber-foot { display: flex; justify-content: space-between; align-items: center; }
+    .cyber-launch { background: linear-gradient(135deg, #10b981, #059669); border: none; color: #fff; font-weight: 800; padding: 10px 32px; border-radius: 8px; cursor: pointer; box-shadow: 0 0 20px rgba(16,185,129,0.4); }
+  </style>
+</head>
+<body>
+  <div class="cyber-head">
+    <div class="cyber-logo">{$serverName}</div>
+    <div class="cyber-status">{$serverStatus}</div>
+  </div>
+  <div class="cyber-body">
+    <div class="cyber-hero">
+      <h2>{$bannerTitle}</h2>
+      <p>{$bannerDesc}</p>
+      <a href="{$bannerLink}" target="_blank" class="cyber-btn">İncele</a>
+    </div>
+    <div class="cyber-news">
+      {$cards}
+    </div>
+  </div>
+  <div class="cyber-foot">
+    <div style="font-size:11px;color:#64748b;">Nebity Engine • v0.0.0.2</div>
+    <div style="font-size:11px;color:#8b5cf6;">Güvenli Bağlantı</div>
+  </div>
+</body>
+</html>
+HTML;
+    }
+
+    /**
+     * Karanlık Altın Minimal Teması (1000 x 600 px)
+     */
+    public static function renderMinimalSkin(string $serverName, string $serverStatus, string $bannerTitle, string $bannerDesc, string $bannerLink, array $items): string
+    {
+        $rows = '';
+        foreach ($items as $it) {
+            $title = htmlspecialchars((string) ($it['title'] ?? ''), ENT_QUOTES, 'UTF-8');
+            $date = htmlspecialchars((string) ($it['date'] ?? ''), ENT_QUOTES, 'UTF-8');
+            $rows .= "<div style=\"display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #222;\"><span style=\"color:#e2e8f0;\">{$title}</span><span style=\"color:#64748b;font-size:11px;\">{$date}</span></div>";
+        }
+
+        return <<<HTML
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8">
+  <title>{$serverName}</title>
+  <style>
+    body { background: #0c0d0e; color: #d1d5db; font-family: sans-serif; padding: 20px; font-size: 13px; margin: 0; }
+    h1 { color: #f59e0b; font-size: 18px; margin-bottom: 4px; }
+    .badge { color: #10b981; font-size: 11px; font-weight: bold; margin-bottom: 16px; }
+    .banner { background: #16181a; border: 1px solid #2d3139; padding: 16px; border-radius: 6px; margin-bottom: 16px; }
+  </style>
+</head>
+<body>
+  <h1>{$serverName}</h1>
+  <div class="badge">● {$serverStatus}</div>
+  <div class="banner">
+    <h3 style="color:#fff;margin:0 0 6px;">{$bannerTitle}</h3>
+    <p style="color:#9ca3af;margin:0 0 10px;font-size:12px;">{$bannerDesc}</p>
+    <a href="{$bannerLink}" style="color:#f59e0b;font-weight:bold;text-decoration:none;font-size:12px;" target="_blank">Devamını Oku &rarr;</a>
+  </div>
+  <div style="font-weight:bold;color:#9ca3af;font-size:11px;margin-bottom:8px;text-transform:uppercase;">Son Duyurular</div>
+  {$rows}
+</body>
+</html>
+HTML;
+    }
+
+    /**
+     * TorrentPatch XML yapılandırmasını üretir.
+     */
+    public static function generateConfigXml(string $baseUrl, string $version): string
+    {
+        $runPath = (string) Settings::get('autopack_run_path', 'metin2client.bin');
+        $baseUrl = rtrim($baseUrl, '/') . '/';
+        return <<<XML
+<?xml version="1.0" encoding="utf-8"?>
+<torrent_config run_path="{$runPath}">
+    <foreground_patch crcpatch_url="{$baseUrl}" crcversion="{$version}"/>
+</torrent_config>
+XML;
+    }
+
+    /**
+     * AutoPack durumunu ve panelde gösterilecek metrikleri döner.
+     */
+    public static function getStatus(): array
+    {
+        self::initDirectories();
+        $state = self::getState();
+        $scan = self::scanStaging();
+        $activeVer = (string) ($state['active_version'] ?? 'Henüz Yok');
+        $clientPath = self::getClientPath();
+
+        return [
+            'active_version' => $activeVer,
+            'last_published_at' => $state['last_published_at'] ?? 0,
+            'last_published_fmt' => !empty($state['last_published_at']) ? date('d/m/Y H:i', (int) $state['last_published_at']) : 'Hiç yayınlanmadı',
+            'base_url' => self::getBaseUrl(),
+            'client_path' => $clientPath,
+            'client_path_exists' => is_dir($clientPath),
+            'bin_available' => is_file(self::getBinPath()),
+            'scan' => $scan,
+            'history' => $state['history'] ?? [],
+        ];
+    }
+
+    public static function getBaseUrl(): string
+    {
+        $state = self::getState();
+        if (!empty($state['patch_url'])) {
+            return rtrim((string) $state['patch_url'], '/') . '/';
+        }
+        try {
+            $url = (string) Settings::get('autopack_base_url');
+            if ($url !== '') {
+                return rtrim($url, '/') . '/';
+            }
+        } catch (\Throwable) {}
+        $host = $_SERVER['HTTP_HOST'] ?? 'localhost';
+        $proto = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
+        return "{$proto}://{$host}/patch/";
+    }
+
+    private static function getState(): array
+    {
+        $file = Config::storage(self::STATE_FILE);
+        if (is_file($file)) {
+            $data = json_decode((string) file_get_contents($file), true);
+            if (is_array($data)) {
+                return $data;
+            }
+        }
+        return ['active_version' => null, 'last_published_at' => null, 'history' => []];
+    }
+
+    private static function saveState(array $state): void
+    {
+        $file = Config::storage(self::STATE_FILE);
+        $dir = dirname($file);
+        if (!is_dir($dir)) {
+            @mkdir($dir, 0755, true);
+        }
+        file_put_contents($file, json_encode($state, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+    }
+
+    private static function formatBytes(int $bytes): string
+    {
+        if ($bytes >= 1073741824) {
+            return round($bytes / 1073741824, 2) . ' GB';
+        }
+        if ($bytes >= 1048576) {
+            return round($bytes / 1048576, 2) . ' MB';
+        }
+        if ($bytes >= 1024) {
+            return round($bytes / 1024, 1) . ' KB';
+        }
+        return $bytes . ' B';
+    }
+}

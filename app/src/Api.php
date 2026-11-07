@@ -828,6 +828,63 @@ final class Api
                 'logs' => Updater::getLogs(200),
             ]],
 
+            /* =========================================================
+             * AUTOPACK / YAMA DAĞITIM MERKEZİ (RIOT STİLİ)
+             * ========================================================= */
+            'GET autopack/status' => ['perm' => 'settings.manage', 'fn' => fn() => [
+                'status' => AutoPack::getStatus(),
+            ]],
+            'POST autopack/scan' => ['perm' => 'settings.manage', 'fn' => fn() => [
+                'scan' => AutoPack::scanStaging(),
+            ]],
+            'POST autopack/sync' => ['perm' => 'settings.manage', 'fn' => function (array $u) use ($in) {
+                $i = $in();
+                $path = $i->has('client_path') ? $i->str('client_path', 1, 500, 'Client Yolu') : null;
+                return AutoPack::syncFromClient($path);
+            }],
+            'POST autopack/publish' => ['perm' => 'settings.manage', 'fn' => function (array $u) use ($in) {
+                $i = $in();
+                $ver = $i->str('version', 1, 32, 'Sürüm');
+                $note = $i->has('changelog') ? $i->str('changelog', 0, 5000, 'Değişiklik Notu') : '';
+                return AutoPack::publish($ver, $note, $u);
+            }],
+            'POST autopack/rollback' => ['perm' => 'settings.manage', 'fn' => function (array $u) use ($in) {
+                $ver = $in()->str('version', 1, 32, 'Sürüm');
+                return AutoPack::rollback($ver, $u);
+            }],
+            'GET autopack/news' => ['perm' => 'settings.manage', 'fn' => fn() => [
+                'news' => AutoPack::getNews(),
+            ]],
+            'POST autopack/news' => ['perm' => 'settings.manage', 'fn' => function (array $u) {
+                $data = Request::body();
+                AutoPack::saveNews(is_array($data) ? $data : []);
+                return ['ok' => true, 'message' => 'Patcher haberleri başarıyla güncellendi.'];
+            }],
+            'POST autopack/image' => ['perm' => 'settings.manage', 'fn' => function (array $u) {
+                $target = (string) ($_POST['target'] ?? '');
+                if (!empty($_FILES['file'])) {
+                    return AutoPack::saveImage($target, $_FILES['file']);
+                }
+                $body = Request::body();
+                if (is_array($body) && !empty($body['data_url'])) {
+                    return AutoPack::saveImageBase64((string)($body['target'] ?? $target), (string)$body['data_url']);
+                }
+                throw new RuntimeException("Yüklenecek görsel verisi bulunamadı.");
+            }],
+            'POST autopack/settings' => ['perm' => 'settings.manage', 'fn' => function (array $u) use ($in) {
+                $i = $in();
+                if ($i->has('base_url')) {
+                    Settings::set('autopack_base_url', $i->str('base_url', 0, 500, 'Yama Adresi'));
+                }
+                if ($i->has('client_path')) {
+                    Settings::set('autopack_client_path', $i->str('client_path', 0, 500, 'Client Yolu'));
+                }
+                if ($i->has('run_path')) {
+                    Settings::set('autopack_run_path', $i->str('run_path', 1, 100, 'Çalıştırma Yolu'));
+                }
+                return ['ok' => true, 'message' => 'OtoPack ayarları kaydedildi.'];
+            }],
+
             'POST terminal/mysql' => ['perm' => 'terminal', 'fn' => fn(array $u) => Mysql::prepare(Ssh::connect(null, null, $u), $u)],
             'POST terminal/open' => ['perm' => 'terminal', 'fn' => function (array $u) use ($in) {
                 $i = $in();

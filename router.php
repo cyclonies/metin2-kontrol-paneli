@@ -22,6 +22,33 @@ if (in_array($firstSegment, ['app', 'storage', 'vendor', 'bridge', 'node_modules
     exit('Forbidden');
 }
 
+// AutoPack / Patcher yama dağıtımı (storage/patch/public)
+if (str_starts_with($uri, '/patch/')) {
+    $rel = substr($uri, 7);
+    $patchFile = __DIR__ . '/storage/patch/public/' . $rel;
+    if (is_file($patchFile) && !str_contains($rel, '..')) {
+        $ext = strtolower(pathinfo($patchFile, PATHINFO_EXTENSION));
+        $contentType = match ($ext) {
+            'xml' => 'text/xml; charset=utf-8',
+            'html', 'htm' => 'text/html; charset=utf-8',
+            'lz' => 'application/octet-stream',
+            'txt' => 'text/plain; charset=utf-8',
+            'png' => 'image/png',
+            'jpg', 'jpeg' => 'image/jpeg',
+            'ico' => 'image/x-icon',
+            default => 'application/octet-stream',
+        };
+        header('Content-Type: ' . $contentType);
+        header('Content-Length: ' . (string) filesize($patchFile));
+        header('Access-Control-Allow-Origin: *');
+        header('Cache-Control: no-cache, no-store, must-revalidate');
+        header('Pragma: no-cache');
+        header('Expires: 0');
+        readfile($patchFile);
+        return;
+    }
+}
+
 // Statik dosyalar (assets/…) olduğu gibi sunulur; PHP dosyaları hariç.
 if ($uri !== '/' && !str_ends_with(strtolower($uri), '.php')
     && is_file(__DIR__ . $uri) && !is_dir(__DIR__ . $uri)

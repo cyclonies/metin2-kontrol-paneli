@@ -238,6 +238,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     quests: { title: 'Quest Derleyici', perm: 'files.write' },
     performance: { title: 'Performans & Bellek', perm: 'dashboard' },
     diff: { title: 'Dosya Karşılaştırıcı', perm: 'files.read' },
+    autopack: { title: 'OtoPack Dağıtımı', perm: 'settings.manage' },
     protection: { title: 'Koruma ve Güvenlik İzleme', perm: 'protection.view' },
     timeline: { title: 'Olay Zaman Çizelgesi', perm: 'timeline.view' },
     serverinfo: { title: 'Sunucu Kimlik Kartı', perm: 'serverinfo.view' },
@@ -333,6 +334,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (name === 'protection') Prot.enter();
     if (name === 'timeline') TimelineView.enter();
     if (name === 'serverinfo') ServerCardView.enter();
+    if (name === 'autopack') AutoPack.enter();
     if (section === 'security') { Sec.enter(VIEWS[name].tab || 'overview'); Build.refresh(); }
     if (name === 'users') Users.load();
     if (name === 'account') Account.render();
@@ -6863,6 +6865,962 @@ async loadCrashes() {
       } },
     ]);
   });
+
+    /* =====================================================================
+     AutoPack (OtoPack Dağıtım Merkezi)
+     ===================================================================== */
+  const AutoPack = {
+    _bound: false,
+    status: null,
+    staging: [],
+    filter: 'all',
+    newsData: null,
+
+    async enter() {
+      this.bindEvents();
+      hydrateIcons();
+      await this.loadStatus();
+    },
+
+    bindEvents() {
+      if (this._bound) return;
+      this._bound = true;
+
+      // Sub tabs
+      $$('[data-autopack-tab]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const tab = btn.dataset.autopackTab;
+          $$('[data-autopack-tab]').forEach(b => b.classList.toggle('is-active', b === btn));
+          $$('.autopack-tab-pane').forEach(p => p.hidden = p.id !== `autopack-view-${tab}`);
+          if (tab === 'history') this.renderHistory();
+          if (tab === 'news') this.loadNews();
+          if (tab === 'settings') this.renderSettings();
+        });
+      });
+
+      // Filter buttons
+      $$('[data-autopack-filter]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          this.filter = btn.dataset.autopackFilter;
+          $$('[data-autopack-filter]').forEach(b => {
+            b.classList.toggle('is-active', b === btn);
+            b.classList.toggle('btn--secondary', b === btn);
+            b.classList.toggle('btn--ghost', b !== btn);
+          });
+          this.renderStagingTable();
+        });
+      });
+
+      // Search input
+      $('#autopack-search')?.addEventListener('input', () => this.renderStagingTable());
+
+      // Actions
+      $('#autopack-btn-scan')?.addEventListener('click', () => this.scanStaging());
+      $('#autopack-btn-sync')?.addEventListener('click', () => this.syncClient());
+      $('#autopack-btn-publish')?.addEventListener('click', () => this.openPublishModal());
+      $('#autopack-publish-close')?.addEventListener('click', () => $('#autopack-publish-modal')?.close());
+      $('#autopack-publish-cancel')?.addEventListener('click', () => $('#autopack-publish-modal')?.close());
+      $('#autopack-publish-confirm')?.addEventListener('click', () => this.executePublish());
+
+// Preview Modal (wired to openPreviewModal)
+      $('#autopack-prev-close')?.addEventListener('click', () => $('#autopack-preview-modal')?.close());
+
+      // Sub-tab switching (Images, Links, Texts)
+      $$('[data-ap-subtab]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const tab = btn.dataset.apSubtab;
+          $$('[data-ap-subtab]').forEach(b => {
+            const active = b === btn;
+            b.classList.toggle('is-active', active);
+            b.style.borderBottom = active ? '2px solid var(--accent)' : 'none';
+            b.style.color = active ? 'var(--text)' : 'var(--muted)';
+          });
+          $$('.ap-subtab-pane').forEach(p => {
+            p.hidden = p.id !== `ap-tab-${tab}`;
+          });
+        });
+      });
+
+      // File upload handler for launcher images (logo, sag, sol, arka)
+      $$('[data-ap-upload]').forEach(input => {
+        input.addEventListener('change', async () => {
+          const file = input.files?.[0];
+          if (!file) return;
+          const target = input.dataset.apUpload;
+
+          // Local instant preview
+          const reader = new FileReader();
+          reader.onload = ev => {
+            const dataUrl = ev.target.result;
+            const thumb = $(`#ap-thumb-${target}`);
+            if (thumb) thumb.src = dataUrl;
+            this.updateLivePreview();
+          };
+          reader.readAsDataURL(file);
+
+          // Server upload
+          const formData = new FormData();
+          formData.append('target', target);
+          formData.append('file', file);
+
+          try {
+            const res = await Api.upload('autopack/image', formData);
+            if (res.ok) {
+              toast(`${target} görseli başarıyla güncellendi.`, { type: 'success' });
+              this.updateLivePreview();
+            } else {
+              toast(res.error || 'Görsel yüklenemedi.', { type: 'error' });
+            }
+          } catch (err) {
+            fail(err, 'Görsel Yükleme');
+          }
+        });
+      });
+
+      // News form & items
+      $('#autopack-news-form')?.addEventListener('submit', e => {
+        e.preventDefault();
+        this.saveNews();
+      });
+      // Real-time typing live preview
+      $('#autopack-news-form')?.addEventListener('input', () => this.updateLivePreview());
+
+      $('#ap-news-skin-select')?.addEventListener('change', () => {
+        const isCustom = $('#ap-news-skin-select')?.value === 'custom';
+        const box = $('#ap-news-custom-box');
+        if (box) box.hidden = !isCustom;
+        this.updateLivePreview();
+      });
+
+      $('#ap-news-upload-file')?.addEventListener('change', e => {
+        const file = e.target.files?.[0];
+        if (file) {
+          const reader = new FileReader();
+          reader.onload = ev => {
+            const val = ev.target.result;
+            const ta = $('#ap-news-custom-html');
+            if (ta) ta.value = val;
+            const sel = $('#ap-news-skin-select');
+            if (sel) sel.value = 'custom';
+            const box = $('#ap-news-custom-box');
+            if (box) box.hidden = false;
+            this.updateLivePreview();
+            toast('Özel HTML şablonu yüklendi ve canlı önizlendi.', { type: 'success' });
+          };
+          reader.readAsText(file);
+        }
+      });
+
+      // Preview Frame Mode toggles
+      $('#ap-preview-mode-frame')?.addEventListener('click', () => {
+        const shell = $('#ap-simulated-shell');
+        const bottom = $('#ap-simulated-bottom');
+        const holder = $('#ap-iframe-holder');
+        if (shell) shell.hidden = false;
+        if (bottom) bottom.hidden = false;
+        if (holder) holder.style.height = '550px';
+        $('#ap-preview-mode-frame')?.classList.add('is-active', 'btn--secondary');
+        $('#ap-preview-mode-frame')?.classList.remove('btn--ghost');
+        $('#ap-preview-mode-raw')?.classList.remove('is-active', 'btn--secondary');
+        $('#ap-preview-mode-raw')?.classList.add('btn--ghost');
+      });
+
+      $('#ap-preview-mode-raw')?.addEventListener('click', () => {
+        const shell = $('#ap-simulated-shell');
+        const bottom = $('#ap-simulated-bottom');
+        const holder = $('#ap-iframe-holder');
+        if (shell) shell.hidden = true;
+        if (bottom) bottom.hidden = true;
+        if (holder) holder.style.height = '640px';
+        $('#ap-preview-mode-raw')?.classList.add('is-active', 'btn--secondary');
+        $('#ap-preview-mode-raw')?.classList.remove('btn--ghost');
+        $('#ap-preview-mode-frame')?.classList.remove('is-active', 'btn--secondary');
+        $('#ap-preview-mode-frame')?.classList.add('btn--ghost');
+      });
+
+      const openPreviewModal = () => {
+        const modal = $('#autopack-preview-modal');
+        if (modal) {
+          modal.showModal();
+          this.updateLivePreview();
+        }
+      };
+      $('#ap-preview-btn-modal')?.addEventListener('click', openPreviewModal);
+      $('#autopack-btn-preview')?.addEventListener('click', openPreviewModal);
+      window.addEventListener('resize', () => this.fitPreviewFrame());
+
+      $('#ap-news-refresh-iframe')?.addEventListener('click', () => {
+        const frame = $('#ap-news-preview-frame');
+        if (frame) frame.src = '/patch/patch/index.html?t=' + Date.now();
+      });
+      $('#ap-news-add-item')?.addEventListener('click', () => this.addNewsItemRow());
+
+      // Settings form
+      $('#autopack-settings-form')?.addEventListener('submit', e => {
+        e.preventDefault();
+        this.saveSettings();
+      });
+
+      // History rollback event delegation
+      $('#autopack-history-tbody')?.addEventListener('click', e => {
+        const btn = e.target.closest('[data-autopack-rollback]');
+        if (btn) this.rollback(btn.dataset.autopackRollback);
+      });
+    },
+
+    async loadStatus() {
+      try {
+        const res = await Api.get('autopack/status');
+        if (!res.status) {
+          toast(res.error || 'AutoPack durumu alınamadı.', { type: 'error' });
+          return;
+        }
+        this.status = res.status;
+        this.staging = res.status.scan?.files || [];
+        this.renderMetrics();
+        this.renderStagingTable();
+      } catch (err) {
+        fail(err);
+      }
+    },
+
+    renderMetrics() {
+      if (!this.status) return;
+      const s = this.status;
+
+      if ($('#autopack-metric-version')) {
+        $('#autopack-metric-version').textContent = s.active_version ? 'v' + s.active_version : 'Henüz Yok';
+      }
+      if ($('#autopack-metric-date')) {
+        $('#autopack-metric-date').textContent = 'Yayınlanma: ' + (s.last_published_fmt || 'Henüz yapılmadı');
+      }
+      const sm = s.scan?.summary || {};
+      if ($('#autopack-metric-staging')) {
+        $('#autopack-metric-staging').textContent = sm.total_files || 0;
+      }
+      if ($('#autopack-metric-staging-sub')) {
+        $('#autopack-metric-staging-sub').textContent = (sm.added || 0) + ' yeni, ' + (sm.modified || 0) + ' değişen';
+      }
+      const latestHist = s.history?.[0];
+      if ($('#autopack-metric-published')) {
+        $('#autopack-metric-published').textContent = latestHist?.total_files || 0;
+      }
+      if ($('#autopack-metric-size-badge')) {
+        $('#autopack-metric-size-badge').textContent = fmtBytes(latestHist?.total_lz_bytes || 0);
+      }
+      if ($('#autopack-metric-url')) {
+        $('#autopack-metric-url').textContent = s.base_url || '/patch/';
+      }
+
+      this.renderSettings();
+    },
+
+    async scanStaging(passive = false) {
+      const btn = $('#autopack-btn-scan');
+      try {
+        if (!passive && btn) btn.disabled = true;
+        const res = await Api.post('autopack/scan');
+        if (res.scan) {
+          this.staging = res.scan.files || [];
+          this.renderStagingTable();
+          const sm = res.scan.summary || {};
+          if ($('#autopack-metric-staging')) $('#autopack-metric-staging').textContent = sm.total_files || 0;
+          if ($('#autopack-metric-staging-sub')) {
+            $('#autopack-metric-staging-sub').textContent = (sm.added || 0) + ' yeni, ' + (sm.modified || 0) + ' değişen';
+          }
+          if (!passive) {
+            toast('Staging tarandı: ' + (sm.total_files || 0) + ' dosya (' + (sm.modified || 0) + ' değişen, ' + (sm.added || 0) + ' yeni)', { type: 'success' });
+          }
+        }
+      } catch (err) {
+        if (!passive) fail(err);
+      } finally {
+        if (!passive && btn) btn.disabled = false;
+      }
+    },
+
+    async syncClient() {
+      const btn = $('#autopack-btn-sync');
+      await withLoading(btn, async () => {
+        try {
+          const client_path = ($('#ap-set-client-path')?.value || '').trim();
+          const res = await Api.post('autopack/sync', client_path ? { client_path } : {});
+          if (res.ok) {
+            toast(res.message || 'Client klasöründen dosyalar senkronize edildi.', { type: 'success' });
+            await this.loadStatus();
+          } else {
+            toast(res.error || 'Senkronizasyon başarısız.', { type: 'error' });
+          }
+        } catch (err) {
+          fail(err, 'Senkronizasyon Hatası');
+        }
+      });
+    },
+
+    renderStagingTable() {
+      const tbody = $('#autopack-staging-tbody');
+      if (!tbody) return;
+
+      const q = ($('#autopack-search')?.value || '').trim().toLowerCase();
+      let list = this.staging || [];
+
+      // Filter
+      if (this.filter === 'changed') {
+        list = list.filter(f => f.status === 'new' || f.status === 'added' || f.status === 'modified');
+      } else if (this.filter === 'unchanged') {
+        list = list.filter(f => f.status === 'unchanged');
+      } else if (this.filter === 'deleted') {
+        list = list.filter(f => f.status === 'deleted');
+      }
+
+      // Search
+      if (q) {
+        list = list.filter(f => f.path.toLowerCase().includes(q));
+      }
+
+      // Summary label
+      if ($('#autopack-filter-summary')) {
+        $('#autopack-filter-summary').textContent = `Gösterilen: ${list.length} dosya`;
+      }
+      if ($('#autopack-staging-total-info')) {
+        const totalSize = list.reduce((a, b) => a + (b.size || 0), 0);
+        $('#autopack-staging-total-info').textContent = `${list.length} dosya • Toplam: ${fmtBytes(totalSize)}`;
+      }
+
+      if (!list.length) {
+        tbody.innerHTML = `<tr><td colspan="6" class="muted text-center" style="padding:24px;">Kriterlere uygun dosya bulunamadı.</td></tr>`;
+        return;
+      }
+
+      const statusBadges = {
+        new: '<span class="badge badge--success">Yeni</span>',
+        added: '<span class="badge badge--success">Yeni</span>',
+        modified: '<span class="badge badge--warning">Değişti</span>',
+        unchanged: '<span class="badge badge--muted">Aynı</span>',
+        deleted: '<span class="badge badge--danger">Silindi</span>',
+      };
+
+      tbody.innerHTML = list.map(f => {
+        const badge = statusBadges[f.status] || '<span class="badge">-</span>';
+        const crc = f.crc32 ? `<code class="mono" style="font-size:11px;">${esc(f.crc32)}</code>` : '<span class="muted">-</span>';
+        const mtime = f.mtime ? new Date(f.mtime * 1000).toLocaleString('tr-TR') : '-';
+        return `
+          <tr>
+            <td>${badge}</td>
+            <td><strong class="mono" style="font-size:12px;">${esc(f.path)}</strong></td>
+            <td class="mono sm">${fmtBytes(f.size || 0)}</td>
+            <td>${crc}</td>
+            <td class="muted sm">${esc(mtime)}</td>
+            <td style="text-align:right;">
+              <span class="muted sm" title="mt2lz ile LZO1X paketlenir">AutoPack</span>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    },
+
+    openPublishModal() {
+      const modal = $('#autopack-publish-modal');
+      if (!modal) return;
+
+      const cur = this.status?.active_version || '0.0.0.1';
+      const parts = cur.split('.').map(n => parseInt(n, 10) || 0);
+      while (parts.length < 4) parts.push(0);
+      parts[3]++;
+      const nextVer = parts.join('.');
+
+      if ($('#autopack-pub-version')) $('#autopack-pub-version').value = nextVer;
+      if ($('#autopack-pub-changelog')) $('#autopack-pub-changelog').value = '';
+
+      const changedCount = (this.staging || []).filter(f => f.status === 'new' || f.status === 'modified').length;
+      const totalCount = (this.staging || []).length;
+      if ($('#autopack-publish-summary')) {
+        $('#autopack-publish-summary').innerHTML = `
+          <strong>Yayın Özeti:</strong><br>
+          • Toplam dosya: <strong>${totalCount}</strong><br>
+          • Sıkıştırılacak (Yeni / Değişen): <strong>${changedCount}</strong> dosya<br>
+          • Değişmeyen dosyalar önceki sürümden doğrudan devralınacak (önbellek korunur).
+        `;
+      }
+      if ($('#autopack-publish-progress')) $('#autopack-publish-progress').hidden = true;
+
+      modal.showModal();
+    },
+
+    async executePublish() {
+      const version = ($('#autopack-pub-version')?.value || '').trim();
+      const changelog = ($('#autopack-pub-changelog')?.value || '').trim();
+
+      if (!/^\d+\.\d+\.\d+\.\d+$/.test(version)) {
+        toast('Sürüm 4 haneli Torrent formatında olmalıdır (Örn: 0.0.0.2)', { type: 'warning' });
+        return;
+      }
+
+      const btn = $('#autopack-publish-confirm');
+      const progressBox = $('#autopack-publish-progress');
+      const bar = $('#autopack-publish-bar');
+      const statusText = $('#autopack-publish-status-text');
+
+      if (progressBox) progressBox.hidden = false;
+      if (bar) bar.style.width = '30%';
+      if (statusText) statusText.textContent = 'mt2lz (LZO1X) ile sıkıştırılıyor ve crclist üretiliyor…';
+      if (btn) btn.disabled = true;
+
+      try {
+        if (bar) bar.style.width = '60%';
+        const res = await Api.post('autopack/publish', { version, changelog });
+        if (res.ok) {
+          if (bar) bar.style.width = '100%';
+          if (statusText) statusText.textContent = 'Yayınlama tamamlandı!';
+          toast(res.message || `v${version} sürümü başarıyla yayınlandı!`, { type: 'success' });
+          setTimeout(() => {
+            $('#autopack-publish-modal')?.close();
+            this.loadStatus();
+            // Refresh iframe
+            const frame = $('#ap-news-preview-frame');
+            if (frame) frame.src = '/patch/patch/index.html?t=' + Date.now();
+          }, 800);
+        } else {
+          toast(res.error || 'Yayınlama başarısız oldu.', { type: 'error' });
+        }
+      } catch (err) {
+        fail(err, 'Yayınlama Hatası');
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    },
+
+    renderHistory() {
+      const tbody = $('#autopack-history-tbody');
+      if (!tbody) return;
+
+      const history = this.status?.history || [];
+      if (!history.length) {
+        tbody.innerHTML = `<tr><td colspan="6" class="muted text-center" style="padding:24px;">Henüz yayınlanmış sürüm kaydı bulunmuyor.</td></tr>`;
+        return;
+      }
+
+      const activeVer = this.status?.active_version;
+
+      tbody.innerHTML = history.map(h => {
+        const isCurrent = h.version === activeVer;
+        const badge = isCurrent
+          ? '<span class="badge badge--success">Aktif Sürüm</span>'
+          : `<button type="button" class="btn btn--sm btn--secondary" data-autopack-rollback="${esc(h.version)}"><i data-i="rotate-ccw"></i>Geri Al</button>`;
+
+        return `
+          <tr>
+            <td><strong class="mono" style="font-size:14px;color:var(--text);">v${esc(h.version)}</strong></td>
+            <td class="muted sm">${esc(h.published_date || h.created_at || '-')}</td>
+            <td><strong>${h.total_files || h.file_count || 0}</strong> dosya</td>
+            <td class="mono sm">${fmtBytes(h.total_lz_bytes || h.total_bytes || 0)}</td>
+            <td class="sm">${esc(h.changelog || 'Not girilmemiş.')}</td>
+            <td style="text-align:right;">${badge}</td>
+          </tr>
+        `;
+      }).join('');
+      renderIcons(tbody);
+    },
+
+    async rollback(version) {
+      const ok = await dialog({
+        title: `v${version} Sürümüne Geri Alınsın mı?`,
+        tone: 'danger',
+        iconName: 'rotate-ccw',
+        confirmText: 'Sürümü Geri Al',
+        message: `Yama dağıtımı <strong>v${esc(version)}</strong> sürümüne döndürülecektir.<br><br>
+          <code class="mono">metin2torrent.config.xml</code> bu sürüme yönlendirilecek ve oyuncular bu sürümün dosyalarını alacaktır.`,
+      });
+      if (!ok) return;
+
+      try {
+        toast(`v${version} sürümüne dönülüyor…`);
+        const res = await Api.post('autopack/rollback', { version });
+        if (res.ok) {
+          toast(res.message || `v${version} sürümüne geri alındı.`, { type: 'success' });
+          await this.loadStatus();
+          this.renderHistory();
+        } else {
+          toast(res.error || 'Geri alma başarısız.', { type: 'error' });
+        }
+      } catch (err) {
+        fail(err);
+      }
+    },
+
+    getFormData() {
+      const skin = $('#ap-news-skin-select')?.value || 'official';
+      const custom_html = $('#ap-news-custom-html')?.value || '';
+      const server_status = ($('#ap-news-server-status')?.value || '').trim() || 'ONLINE (Kararlı)';
+      const banner_title = ($('#ap-news-banner-title')?.value || '').trim() || 'ŞAN VE ŞÖHRET İÇİN SAVAŞ!';
+      const banner_desc = ($('#ap-news-banner-desc')?.value || '').trim() || 'Yeni güncelleme aktif edildi.';
+      const banner_link = ($('#ap-news-banner-link')?.value || '').trim() || '#';
+      const second_title = ($('#ap-news-second-title')?.value || '').trim() || 'RunikMt2’ye Hoş Geldiniz!';
+      const second_desc = ($('#ap-news-second-desc')?.value || '').trim() || 'Efsanevi rekabette çan sesleri duyulmaya başladı!';
+
+      const links = {
+        account: ($('#ap-link-account')?.value || '').trim() || 'http://www.runikmt2.com/user',
+        events: ($('#ap-link-events')?.value || '').trim() || 'http://www.runikmt2.com/konular',
+        register: ($('#ap-link-register')?.value || '').trim() || 'http://www.runikmt2.com/register',
+        website: ($('#ap-link-website')?.value || '').trim() || 'http://www.runikmt2.com',
+        wiki: ($('#ap-link-wiki')?.value || '').trim() || 'http://wiki.runikmt2.com',
+        support: ($('#ap-link-support')?.value || '').trim() || 'http://destek.runikmt2.com',
+        blog: ($('#ap-link-blog')?.value || '').trim() || 'http://www.runikmt2.com/blog',
+        youtube: ($('#ap-link-youtube')?.value || '').trim() || 'https://youtube.com',
+        facebook: ($('#ap-link-facebook')?.value || '').trim() || 'https://facebook.com',
+      };
+
+      const items = [];
+      $$('#ap-news-items-container .ap-news-item-row').forEach(row => {
+        const title = (row.querySelector('.ap-item-title')?.value || '').trim();
+        const date = (row.querySelector('.ap-item-date')?.value || '').trim();
+        const link = (row.querySelector('.ap-item-link')?.value || '').trim();
+        if (title) {
+          items.push({ title, date, link });
+        }
+      });
+
+      return { skin, custom_html, server_status, banner_title, banner_desc, banner_link, second_title, second_desc, links, items };
+    },
+
+    generatePreviewHtml(data) {
+      if (data.skin === 'custom' && data.custom_html) {
+        return data.custom_html;
+      }
+
+      const sName = esc(SERVER?.name || 'Metin2');
+      const sStatus = esc(data.server_status || 'ONLINE (Kararlı)');
+      const bTitle = esc(data.banner_title || 'ŞAN VE ŞÖHRET İÇİN SAVAŞ!');
+      const bDesc = esc(data.banner_desc || 'Yeni güncelleme aktif edildi.');
+      const bLink = esc(data.banner_link || '#');
+      const secondTitle = esc(data.second_title || (sName + '’ye Hoş Geldiniz!'));
+      const secondDesc = esc(data.second_desc || 'Efsanevi rekabette çan sesleri duyulmaya başladı!');
+      const lnk = data.links || {};
+
+      const ts = Date.now();
+      const getImg = (id, fallback) => {
+        const el = $(`#ap-thumb-${id}`);
+        if (!el || !el.src) return `${fallback}?t=${ts}`;
+        if (el.src.startsWith('data:')) return el.src;
+        return el.src.includes('?t=') ? el.src : `${el.src}?t=${ts}`;
+      };
+
+      const logoImg = getImg('logo', '/patch/patch/images/logo.png');
+      const sagImg = getImg('sag', '/patch/patch/images/sag.jpg');
+      const solImg = getImg('sol', '/patch/patch/images/sol.jpg');
+      const arkaImg = getImg('arka', '/patch/patch/images/arka.jpg');
+
+      // 1. MODERN CYBER-FLAME NEXTGEN SKIN (1202 x 702 px)
+      if (data.skin === 'modern') {
+        return `<!DOCTYPE html><html lang="tr"><head><meta charset="UTF-8"><style>
+          * { margin:0; padding:0; box-sizing:border-box; }
+          body {
+            background: #090a10 radial-gradient(circle at 50% 0%, #1e1338 0%, #090a10 75%);
+            color: #f1f5f9;
+            font-family: 'Inter', system-ui, -apple-system, sans-serif;
+            width: 100%;
+            height: 100vh;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            padding: 24px 30px;
+            user-select: none;
+          }
+          .modern-head { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(139,92,246,0.25); padding-bottom: 14px; }
+          .modern-logo-wrap { display: flex; align-items: center; gap: 14px; }
+          .modern-logo-img { max-height: 48px; max-width: 260px; object-fit: contain; }
+          .modern-nav { display: flex; gap: 12px; align-items: center; }
+          .modern-nav a { color: #cbd5e1; text-decoration: none; font-size: 13px; font-weight: 600; padding: 5px 12px; border-radius: 6px; transition: all 0.2s; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08); }
+          .modern-nav a:hover { color: #fff; background: rgba(168,85,247,0.25); border-color: #a855f7; }
+          .modern-status { background: rgba(168,85,247,0.18); border: 1px solid #a855f7; color: #d8b4fe; font-size: 11px; font-weight: bold; padding: 5px 14px; border-radius: 20px; text-transform: uppercase; letter-spacing: 0.5px; }
+          
+          .modern-grid { display: grid; grid-template-columns: 1.8fr 1fr; gap: 20px; flex: 1; margin: 18px 0; min-height: 0; }
+          .modern-card-left {
+            position: relative;
+            border-radius: 12px;
+            overflow: hidden;
+            border: 1px solid rgba(139,92,246,0.35);
+            background: #000;
+            box-shadow: 0 8px 24px rgba(0,0,0,0.6);
+            display: flex;
+            flex-direction: column;
+            justify-content: flex-end;
+          }
+          .modern-card-left img { position: absolute; top:0; left:0; width:100%; height:100%; object-fit: cover; opacity: 0.85; }
+          .modern-left-overlay { position: relative; z-index: 2; padding: 24px 28px; background: linear-gradient(180deg, transparent 0%, rgba(9,10,16,0.92) 55%, #090a10 100%); }
+          .modern-left-tag { font-size: 11px; font-weight: bold; color: #a855f7; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 6px; }
+          .modern-left-title { font-size: 22px; font-weight: 800; color: #fff; margin-bottom: 8px; text-shadow: 0 2px 8px rgba(0,0,0,0.8); }
+          .modern-left-desc { font-size: 13px; color: #cbd5e1; line-height: 1.5; margin-bottom: 12px; max-width: 90%; }
+          .modern-btn { display: inline-block; background: linear-gradient(135deg, #a855f7, #6366f1); color: #fff; font-size: 12px; font-weight: bold; text-decoration: none; padding: 8px 20px; border-radius: 6px; box-shadow: 0 4px 14px rgba(168,85,247,0.4); }
+
+          .modern-card-right {
+            position: relative;
+            border-radius: 12px;
+            overflow: hidden;
+            border: 1px solid rgba(236,72,153,0.35);
+            background: #000;
+            box-shadow: 0 8px 24px rgba(0,0,0,0.6);
+            display: flex;
+            flex-direction: column;
+            justify-content: flex-end;
+          }
+          .modern-card-right img { position: absolute; top:0; left:0; width:100%; height:100%; object-fit: cover; opacity: 0.85; }
+          .modern-right-overlay { position: relative; z-index: 2; padding: 20px; background: linear-gradient(180deg, transparent 0%, rgba(9,10,16,0.92) 55%, #090a10 100%); }
+          .modern-right-tag { font-size: 10px; font-weight: bold; color: #ec4899; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 4px; }
+          .modern-right-title { font-size: 16px; font-weight: 800; color: #fff; margin-bottom: 6px; text-shadow: 0 2px 8px rgba(0,0,0,0.8); }
+          .modern-right-desc { font-size: 12px; color: #cbd5e1; line-height: 1.45; }
+
+          .modern-foot { display: flex; justify-content: space-between; font-size: 11px; color: #64748b; padding-top: 10px; border-top: 1px solid rgba(255,255,255,0.06); }
+        </style></head><body>
+          <div class="modern-head">
+            <div class="modern-logo-wrap">
+              <img src="${logoImg}" alt="${sName}" class="modern-logo-img">
+            </div>
+            <div class="modern-nav">
+              <a href="${esc(lnk.account || '#')}" target="_blank">Hesabım</a>
+              <a href="${esc(lnk.events || '#')}" target="_blank">Etkinlikler</a>
+              <a href="${esc(lnk.register || '#')}" target="_blank">Kayıt Ol</a>
+              <a href="${esc(lnk.wiki || '#')}" target="_blank">Wiki</a>
+              <a href="${esc(lnk.support || '#')}" target="_blank">Destek</a>
+            </div>
+            <div class="modern-status">● ${sStatus}</div>
+          </div>
+          <div class="modern-grid">
+            <div class="modern-card-left">
+              <img src="${sagImg}" alt="${bTitle}">
+              <div class="modern-left-overlay">
+                <div class="modern-left-tag">Öne Çıkan Güncelleme</div>
+                <div class="modern-left-title">${bTitle}</div>
+                <div class="modern-left-desc">${bDesc}</div>
+                <a href="${bLink}" target="_blank" class="modern-btn">Ayrıntıları İncele &rarr;</a>
+              </div>
+            </div>
+            <div class="modern-card-right">
+              <img src="${solImg}" alt="${secondTitle}">
+              <div class="modern-right-overlay">
+                <div class="modern-right-tag">Duyuru & Etkinlik</div>
+                <div class="modern-right-title">${secondTitle}</div>
+                <div class="modern-right-desc">${secondDesc}</div>
+              </div>
+            </div>
+          </div>
+          <div class="modern-foot">
+            <span>NextGen Cyber-Flame Launcher • 1202 × 702 Standart</span>
+            <span>${sName} Otomatik Güncelleyici Aktif</span>
+          </div>
+        </body></html>`;
+      }
+
+      // 2. KARANLIK ALTIN MİNİMAL SKİN (1000 x 600 px)
+      if (data.skin === 'minimal') {
+        return `<!DOCTYPE html><html lang="tr"><head><meta charset="UTF-8"><style>
+          * { margin:0; padding:0; box-sizing:border-box; }
+          body {
+            background: #0b0c0e radial-gradient(circle at 50% 10%, #171510 0%, #0b0c0e 75%);
+            color: #d1d5db;
+            font-family: 'Segoe UI', Tahoma, sans-serif;
+            width: 100%;
+            height: 100vh;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            padding: 20px 24px;
+            user-select: none;
+          }
+          .min-head { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #2d261a; padding-bottom: 12px; }
+          .min-logo-img { max-height: 44px; max-width: 240px; object-fit: contain; }
+          .min-nav { display: flex; gap: 10px; }
+          .min-nav a { color: #d4af37; text-decoration: none; font-size: 12px; font-weight: bold; padding: 4px 10px; border: 1px solid #4a3b20; border-radius: 4px; background: #14120e; }
+          .min-nav a:hover { color: #fff; border-color: #d4af37; }
+          .min-status { color: #eab308; font-size: 11px; font-weight: bold; background: #1c1810; border: 1px solid #ca8a04; padding: 4px 12px; border-radius: 4px; }
+          
+          .min-grid { display: grid; grid-template-columns: 1.5fr 1fr; gap: 16px; flex: 1; margin: 16px 0; min-height: 0; }
+          .min-card { position: relative; border-radius: 6px; overflow: hidden; border: 1px solid #3d321d; background: #12100d; display: flex; flex-direction: column; justify-content: flex-end; }
+          .min-card img { position: absolute; top:0; left:0; width:100%; height:100%; object-fit: cover; opacity: 0.8; }
+          .min-overlay { position: relative; z-index: 2; padding: 18px; background: linear-gradient(180deg, transparent 0%, rgba(11,12,14,0.95) 50%, #0b0c0e 100%); }
+          .min-title { font-size: 18px; font-weight: bold; color: #fef08a; margin-bottom: 6px; text-shadow: 1px 1px 3px #000; }
+          .min-desc { font-size: 12px; color: #9ca3af; line-height: 1.45; margin-bottom: 10px; }
+          .min-link { color: #eab308; text-decoration: none; font-size: 11px; font-weight: bold; }
+          .min-link:hover { text-decoration: underline; color: #fff; }
+
+          .min-foot { display: flex; justify-content: space-between; font-size: 11px; color: #6b7280; border-top: 1px solid #1f232b; padding-top: 8px; }
+        </style></head><body>
+          <div class="min-head">
+            <img src="${logoImg}" alt="${sName}" class="min-logo-img">
+            <div class="min-nav">
+              <a href="${esc(lnk.account || '#')}" target="_blank">Hesabım</a>
+              <a href="${esc(lnk.events || '#')}" target="_blank">Etkinlikler</a>
+              <a href="${esc(lnk.register || '#')}" target="_blank">Kayıt Ol</a>
+              <a href="${esc(lnk.wiki || '#')}" target="_blank">Wiki</a>
+              <a href="${esc(lnk.support || '#')}" target="_blank">Destek</a>
+            </div>
+            <div class="min-status">● ${sStatus}</div>
+          </div>
+          <div class="min-grid">
+            <div class="min-card">
+              <img src="${sagImg}" alt="${bTitle}">
+              <div class="min-overlay">
+                <div class="min-title">${bTitle}</div>
+                <div class="min-desc">${bDesc}</div>
+                <a href="${bLink}" target="_blank" class="min-link">Duyuru Detayı &rarr;</a>
+              </div>
+            </div>
+            <div class="min-card">
+              <img src="${solImg}" alt="${secondTitle}">
+              <div class="min-overlay">
+                <div class="min-title">${secondTitle}</div>
+                <div class="min-desc">${secondDesc}</div>
+              </div>
+            </div>
+          </div>
+          <div class="min-foot">
+            <span>Karanlık Altın Minimal Tema • 1000 × 600</span>
+            <span>${sName} • Güvenli Bağlantı</span>
+          </div>
+        </body></html>`;
+      }
+
+      // 3. OFFICIAL METIN2 CLASSIC (1202 x 702 standard)
+      return `<!DOCTYPE html><html lang="tr" dir="ltr"><head><meta charset="UTF-8"><style>
+        * { box-sizing: border-box; }
+        html, body { overflow: hidden; margin: 0; padding: 0; width: 100%; height: 100vh; background: #000 url('${arkaImg}') no-repeat center top; font-family: 'Segoe UI', Tahoma, Arial, sans-serif; user-select: none; }
+        #content_wrapper { width: 1057px; height: 548px; margin: 0 auto; position: relative; }
+        #logo_wrapper { padding-top: 6px; }
+        .navi li { display: inline; list-style-type: none; margin: 0 15px 0 0; }
+        .navi a { color: #f4cc6a; text-decoration: none; font-weight: bold; }
+        .navi a:hover { color: #fff9d5; }
+        #navi_wrapper1 { border-bottom: 1px solid #7a4e21; margin-top: 10px; width: 584px; }
+        #navi_wrapper1 li { font-size: 20px; }
+        #navi_wrapper2 { width: 584px; float: left; margin-top: 4px; }
+        #navi_wrapper2 li { font-size: 14px; }
+        #navi2 img { position: relative; top: 3px; border: 0; vertical-align: middle; }
+        .clearfix:after { content: "."; clear: both; display: block; visibility: hidden; height: 0; }
+        .panel_wrapper { position: relative; text-align: center; width: 100%; margin-top: 20px; }
+        .panel_wrapper ul { margin: 0; padding: 0; list-style: none; display: flex; gap: 12px; justify-content: center; }
+        .panel_wrapper ul li.panel { height: 309px; list-style-type: none; overflow: hidden; border: 1px solid #716c5a; padding: 2px; background: #0c0602; position: relative; box-shadow: 0 4px 15px rgba(0,0,0,0.8); }
+        .panel_wrapper ul li.panel img { display: block; object-fit: cover; }
+        .panel_wrapper .caption { background: rgba(0,0,0,0.72); bottom: 0; left: 0; right: 0; padding: 12px 18px 16px; position: absolute; height: 115px; text-align: center; box-sizing: border-box; }
+        .caption h3 { text-transform: uppercase; color: #fff; font-size: 15px; margin: 0 0 6px; font-weight: 800; letter-spacing: 0.5px; text-shadow: 1px 1px 2px #000; }
+        .caption p { color: #eaeaea; font-size: 12px; line-height: 1.45; margin: 0; }
+      </style></head><body>
+        <div id="content_wrapper">
+          <div id="logo_wrapper">
+            <img src="${logoImg}" alt="${sName}" width="400" height="96">
+          </div>
+          <div id="navi_wrapper1">
+            <ul id="navi1" class="navi">
+              <li class="first_li"><a href="${esc(lnk.account || '#')}" target="_blank">HESABIM</a></li>
+              <li><a href="${esc(lnk.events || '#')}" target="_blank">ETKİNLİKLER</a></li>
+              <li><a href="${esc(lnk.register || '#')}" target="_blank">KAYIT OL</a></li>
+            </ul>
+          </div>
+          <div class="clearfix">
+            <div id="navi_wrapper2">
+              <ul id="navi2" class="navi">
+                <li><a href="${esc(lnk.website || '#')}" target="_blank">SİTEMİZ</a></li>
+                <li><a href="${esc(lnk.wiki || '#')}" target="_blank">WİKİ</a></li>
+                <li><a href="${esc(lnk.support || '#')}" target="_blank">DESTEK</a></li>
+                <li><a href="${esc(lnk.blog || '#')}" target="_blank">BLOG</a></li>
+                <li><a href="${esc(lnk.youtube || '#')}" target="_blank">YOUTUBE <img src="/patch/patch/images/you.png" alt="YOUTUBE" width="15" height="15"></a></li>
+                <li><a href="${esc(lnk.facebook || '#')}" target="_blank">FACEBOOK <img src="/patch/patch/images/face.png" alt="FACEBOOK" width="15" height="15"></a></li>
+              </ul>
+            </div>
+          </div>
+          <div id="double-single" class="panel_wrapper">
+            <ul class="clearfix">
+              <li class="panel" style="width: 682px;">
+                <img src="${sagImg}" width="682" height="309" alt="${bTitle}">
+                <div class="caption">
+                  <h3>${bTitle}</h3>
+                  <p>${bDesc}</p>
+                </div>
+              </li>
+              <li class="panel" style="width: 341px;">
+                <img src="${solImg}" width="341" height="309" alt="${secondTitle}">
+                <div class="caption">
+                  <h3>${secondTitle}</h3>
+                  <p>${secondDesc}</p>
+                </div>
+              </li>
+            </ul>
+          </div>
+        </div>
+      </body></html>`;
+    },
+
+    updateLivePreview() {
+      const data = this.getFormData();
+      const html = this.generatePreviewHtml(data);
+      
+      const frame = $('#ap-news-preview-frame');
+      if (frame) {
+        frame.removeAttribute('src');
+        frame.srcdoc = html;
+      }
+      
+      const modalFrame = $('#autopack-prev-iframe');
+      if (modalFrame) {
+        modalFrame.removeAttribute('src');
+        modalFrame.srcdoc = html;
+      }
+
+      this.fitPreviewFrame();
+    },
+
+    fitPreviewFrame() {
+      const holder = $('#ap-iframe-holder');
+      const frame = $('#ap-news-preview-frame');
+      if (!holder || !frame) return;
+      const w = holder.clientWidth;
+      if (!w) return;
+      const targetW = 1202;
+      const targetH = 548;
+      const scale = w / targetW;
+      frame.style.width = `${targetW}px`;
+      frame.style.height = `${targetH}px`;
+      frame.style.transformOrigin = '0 0';
+      frame.style.transform = `scale(${scale})`;
+      holder.style.height = `${Math.round(targetH * scale)}px`;
+      holder.style.overflow = 'hidden';
+    },
+
+    async loadNews() {
+      try {
+        const res = await Api.get('autopack/news');
+        if (res.ok && res.news) {
+          this.newsData = res.news;
+          if ($('#ap-news-skin-select')) $('#ap-news-skin-select').value = res.news.skin || 'official';
+          if ($('#ap-news-custom-html')) $('#ap-news-custom-html').value = res.news.custom_html || '';
+          const isCustom = (res.news.skin || 'official') === 'custom';
+          if ($('#ap-news-custom-box')) $('#ap-news-custom-box').hidden = !isCustom;
+
+          if ($('#ap-news-server-status')) $('#ap-news-server-status').value = res.news.server_status || 'ONLINE (Kararlı)';
+          if ($('#ap-news-banner-title')) $('#ap-news-banner-title').value = res.news.banner_title || '';
+          if ($('#ap-news-banner-desc')) $('#ap-news-banner-desc').value = res.news.banner_desc || '';
+          if ($('#ap-news-banner-link')) $('#ap-news-banner-link').value = res.news.banner_link || '';
+          if ($('#ap-news-second-title')) $('#ap-news-second-title').value = res.news.second_title || '';
+          if ($('#ap-news-second-desc')) $('#ap-news-second-desc').value = res.news.second_desc || '';
+
+          if (res.news.links) {
+            const l = res.news.links;
+            if ($('#ap-link-account')) $('#ap-link-account').value = l.account || '';
+            if ($('#ap-link-events')) $('#ap-link-events').value = l.events || '';
+            if ($('#ap-link-register')) $('#ap-link-register').value = l.register || '';
+            if ($('#ap-link-website')) $('#ap-link-website').value = l.website || '';
+            if ($('#ap-link-wiki')) $('#ap-link-wiki').value = l.wiki || '';
+            if ($('#ap-link-support')) $('#ap-link-support').value = l.support || '';
+            if ($('#ap-link-blog')) $('#ap-link-blog').value = l.blog || '';
+            if ($('#ap-link-youtube')) $('#ap-link-youtube').value = l.youtube || '';
+            if ($('#ap-link-facebook')) $('#ap-link-facebook').value = l.facebook || '';
+          }
+
+          const container = $('#ap-news-items-container');
+          if (container) {
+            container.innerHTML = '';
+            (res.news.items || []).forEach(item => this.addNewsItemRow(item, false));
+          }
+
+          const ts = Date.now();
+          ['logo', 'sag', 'sol', 'arka'].forEach(name => {
+            const thumb = $(`#ap-thumb-${name}`);
+            if (thumb) {
+              const ext = name === 'logo' ? 'png' : 'jpg';
+              thumb.src = `/patch/patch/images/${name}.${ext}?t=${ts}`;
+            }
+          });
+
+          this.updateLivePreview();
+          setTimeout(() => this.fitPreviewFrame(), 50);
+        }
+      } catch (err) {
+        fail(err);
+      }
+    },
+
+    addNewsItemRow(item = {}, triggerUpdate = true) {
+      const container = $('#ap-news-items-container');
+      if (!container) return;
+
+      const div = document.createElement('div');
+      div.className = 'ap-news-item-row';
+      div.style.cssText = 'background:var(--surface-2);border:1px solid var(--border);border-radius:6px;padding:10px;display:flex;gap:8px;align-items:center;';
+
+      div.innerHTML = `
+        <div style="flex:2;">
+          <input class="input input--sm ap-item-title" type="text" placeholder="Duyuru Başlığı" value="${esc(item.title || '')}" required>
+        </div>
+        <div style="flex:1;">
+          <input class="input input--sm ap-item-date" type="text" placeholder="Tarih (GG/AA/YYYY)" value="${esc(item.date || '')}">
+        </div>
+        <div style="flex:2;">
+          <input class="input input--sm mono ap-item-link" type="text" placeholder="Link (https://...)" value="${esc(item.link || '#')}">
+        </div>
+        <div>
+          <button type="button" class="btn btn--icon btn--sm btn--ghost ap-item-del" title="Sil" style="color:var(--danger);"><i data-i="trash"></i></button>
+        </div>
+      `;
+
+      div.querySelector('.ap-item-del')?.addEventListener('click', () => {
+        div.remove();
+        this.updateLivePreview();
+      });
+      container.appendChild(div);
+      renderIcons(div);
+      if (triggerUpdate) {
+        this.updateLivePreview();
+      }
+    },
+
+    async saveNews() {
+      const data = this.getFormData();
+      const btn = $('#ap-news-save-btn');
+      await withLoading(btn, async () => {
+        try {
+          const res = await Api.post('autopack/news', data);
+          if (res.ok) {
+            toast(res.message || 'Patcher duyuruları ve şablonu kaydedildi.', { type: 'success' });
+            this.updateLivePreview();
+          } else {
+            toast(res.error || 'Duyurular kaydedilemedi.', { type: 'error' });
+          }
+        } catch (err) {
+          fail(err);
+        }
+      });
+    },
+
+    renderSettings() {
+      if (!this.status) return;
+      if ($('#ap-set-client-path')) $('#ap-set-client-path').value = this.status.client_path || '';
+      if ($('#ap-set-patch-url')) $('#ap-set-patch-url').value = this.status.patch_url || 'http://localhost/patch/';
+      if ($('#ap-set-run-path')) $('#ap-set-run-path').value = this.status.run_path || 'metin2client.bin';
+    },
+
+    async saveSettings() {
+      const client_path = ($('#ap-set-client-path')?.value || '').trim();
+      const patch_url = ($('#ap-set-patch-url')?.value || '').trim();
+      const run_path = ($('#ap-set-run-path')?.value || '').trim();
+
+      const btn = $('#ap-set-save-btn');
+      await withLoading(btn, async () => {
+        try {
+          const res = await Api.post('autopack/settings', { client_path, patch_url, run_path });
+          if (res.ok) {
+            toast(res.message || 'Ayarlar kaydedildi.', { type: 'success' });
+            await this.loadStatus();
+          } else {
+            toast(res.error || 'Ayarlar kaydedilemedi.', { type: 'error' });
+          }
+        } catch (err) {
+          fail(err);
+        }
+      });
+    },
+  };
+
+
 
   /* =====================================================================
      Settings

@@ -71,6 +71,7 @@ $e = [Page::class, 'e'];
       <a class="nav__link" href="#quests" data-view-link="quests" data-perm="files.write" data-tip="Quest Derleyici"><i data-i="zap"></i><span>Quest Derleyici</span></a>
       <a class="nav__link" href="#performance" data-view-link="performance" data-perm="dashboard" data-tip="Performans & RAM"><i data-i="activity"></i><span>Performans & RAM</span></a>
       <a class="nav__link" href="#diff" data-view-link="diff" data-perm="files.read" data-tip="Dosya Karşılaştırıcı"><i data-i="columns"></i><span>Dosya Diff</span></a>
+      <a class="nav__link" href="#autopack" data-view-link="autopack" data-perm="settings.manage" data-tip="OtoPack Dağıtımı"><i data-i="download-cloud"></i><span>OtoPack Dağıtımı</span><em class="nav__tag">Yama</em></a>
       <a class="nav__link" href="#protection" data-view-link="protection" data-perm="protection.view" data-tip="Koruma &amp; İzleme"><i data-i="shield"></i><span>Koruma</span><em class="nav__count nav__count--warn" id="protection-nav-count" hidden>!</em></a>
       <a class="nav__link" href="#timeline" data-view-link="timeline" data-perm="timeline.view" data-tip="Zaman Çizelgesi"><i data-i="clock"></i><span>Zaman Çizelgesi</span></a>
       <a class="nav__link" href="#serverinfo" data-view-link="serverinfo" data-perm="serverinfo.view" data-tip="Sunucu Kimlik Kartı"><i data-i="cpu"></i><span>Sunucu Kimlik Kartı</span></a>
@@ -1339,6 +1340,549 @@ $e = [Page::class, 'e'];
             </div>
             <div class="modal__body" id="serverinfo-diff-content">
               Yükleniyor…
+            </div>
+          </div>
+        </dialog>
+      </section>
+
+      <!-- ============ AUTOPACK (OTO-PATCH DAĞITIM MERKEZİ) ============ -->
+      <section class="view" data-view="autopack" aria-labelledby="h-autopack">
+        <div class="page-head">
+          <div>
+            <h1 id="h-autopack">OtoPack Dağıtım Merkezi</h1>
+            <p>Metin2 TorrentPatch / Riot Client stili otomatik yama oluşturma, LZO1X sıkıştırma ve anlık sürüm dağıtımı.</p>
+          </div>
+          <div class="page-head__actions">
+            <button type="button" class="btn btn--secondary" id="autopack-btn-sync"><i data-i="folder-sync"></i><span>Client'tan Senkronize Et</span></button>
+            <button type="button" class="btn btn--secondary" id="autopack-btn-scan"><i data-i="refresh-cw"></i><span>Staging'i Tara</span></button>
+            <button type="button" class="btn btn--secondary" id="autopack-btn-preview"><i data-i="play-circle"></i><span>Patcher'ı Önizle</span></button>
+            <button type="button" class="btn btn--primary" id="autopack-btn-publish"><i data-i="upload-cloud"></i><span>Yeni Sürüm Yayınla</span></button>
+          </div>
+        </div>
+
+        <!-- Metrics Cards -->
+        <div class="grid grid--4" style="margin-bottom:16px;">
+          <div class="card" style="padding:16px;">
+            <div style="font-size:12px;color:var(--muted);margin-bottom:6px;">Aktif Yama Sürümü</div>
+            <div style="display:flex;align-items:baseline;gap:8px;">
+              <strong style="font-size:24px;font-family:var(--mono);color:var(--accent);" id="autopack-metric-version">v0.0.0.1</strong>
+              <span class="badge badge--success" id="autopack-metric-badge">Canlıda</span>
+            </div>
+            <div class="muted sm" style="margin-top:4px;" id="autopack-metric-date">Yayınlanma: Bekleniyor</div>
+          </div>
+
+          <div class="card" style="padding:16px;">
+            <div style="font-size:12px;color:var(--muted);margin-bottom:6px;">Staging Bekleyen Dosyalar</div>
+            <div style="display:flex;align-items:baseline;gap:8px;">
+              <strong style="font-size:24px;color:var(--text);" id="autopack-metric-staging">0</strong>
+              <span class="badge badge--info" id="autopack-metric-staging-badge">Hazır</span>
+            </div>
+            <div class="muted sm" style="margin-top:4px;" id="autopack-metric-staging-sub">0 yeni, 0 değişen</div>
+          </div>
+
+          <div class="card" style="padding:16px;">
+            <div style="font-size:12px;color:var(--muted);margin-bottom:6px;">Yayınlanan Toplam Dosya</div>
+            <div style="display:flex;align-items:baseline;gap:8px;">
+              <strong style="font-size:24px;color:var(--text);" id="autopack-metric-published">0</strong>
+              <span class="badge" id="autopack-metric-size-badge">0 KB</span>
+            </div>
+            <div class="muted sm" style="margin-top:4px;" id="autopack-metric-published-sub">LZO1X Sıkıştırılmış</div>
+          </div>
+
+          <div class="card" style="padding:16px;">
+            <div style="font-size:12px;color:var(--muted);margin-bottom:6px;">Dağıtım URL & Config</div>
+            <div style="display:flex;align-items:center;gap:6px;margin-top:2px;">
+              <code class="mono" style="font-size:12px;background:var(--surface-2);padding:2px 6px;border-radius:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:180px;" id="autopack-metric-url">/patch/</code>
+              <a href="/patch/metin2torrent.config.xml" target="_blank" class="btn btn--icon btn--sm" title="metin2torrent.config.xml aç"><i data-i="external-link"></i></a>
+            </div>
+            <div class="muted sm" style="margin-top:4px;">metin2torrent.config.xml aktif</div>
+          </div>
+        </div>
+
+        <!-- Sub Tabs Navigation -->
+        <div class="tabs-modern" style="display:flex;gap:8px;border-bottom:1px solid var(--border);margin-bottom:16px;padding-bottom:2px;">
+          <button type="button" class="btn btn--ghost btn--sm is-active" data-autopack-tab="staging"><i data-i="files"></i>Staging Dosyaları & Değişiklikler (Diff)</button>
+          <button type="button" class="btn btn--ghost btn--sm" data-autopack-tab="history"><i data-i="history"></i>Sürüm Geçmişi & Rollback</button>
+          <button type="button" class="btn btn--ghost btn--sm" data-autopack-tab="news"><i data-i="layout"></i>Patcher Duyuru & Haberler (index.html)</button>
+          <button type="button" class="btn btn--ghost btn--sm" data-autopack-tab="settings"><i data-i="settings"></i>Patcher Yapılandırması</button>
+        </div>
+
+        <!-- Tab 1: Staging & Diff -->
+        <div id="autopack-view-staging" class="autopack-tab-pane">
+          <div class="card" style="margin-bottom:16px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:12px;">
+              <div style="display:flex;align-items:center;gap:8px;">
+                <span class="badge badge--primary" id="autopack-filter-summary">Tüm Dosyalar (0)</span>
+                <div class="btn-group">
+                  <button type="button" class="btn btn--sm btn--secondary is-active" data-autopack-filter="all">Tümü</button>
+                  <button type="button" class="btn btn--sm btn--ghost" data-autopack-filter="changed">Yalnızca Değişen & Yeni</button>
+                  <button type="button" class="btn btn--sm btn--ghost" data-autopack-filter="unchanged">Aynı</button>
+                  <button type="button" class="btn btn--sm btn--ghost" data-autopack-filter="deleted">Silinen</button>
+                </div>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px;">
+                <input type="search" class="input input--sm" id="autopack-search" placeholder="Dosya adı veya yol ara (root.epk, locale...)..." style="width:260px;">
+              </div>
+            </div>
+
+            <div class="table-wrap" style="max-height:520px;overflow-y:auto;">
+              <table class="table table--compact">
+                <thead>
+                  <tr>
+                    <th style="width:100px;">Durum</th>
+                    <th>Dosya Yolu</th>
+                    <th style="width:110px;">Ham Boyut</th>
+                    <th style="width:110px;">CRC32 (Hex)</th>
+                    <th style="width:140px;">Son Düzenleme</th>
+                    <th style="width:90px;text-align:right;">İşlem</th>
+                  </tr>
+                </thead>
+                <tbody id="autopack-staging-tbody">
+                  <tr>
+                    <td colspan="6" class="muted text-center" style="padding:24px;">Staging taranıyor veya dosya bulunmuyor. Client'tan dosyaları çekmek için "Client'tan Senkronize Et" butonuna basabilirsiniz.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div class="card__foot" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--muted);">
+              <div>
+                <i data-i="info"></i> Staging klasörü: <code class="mono">storage/patch/staging/</code> • Otomatik LZO1X sıkıştırma ve IEEE 802.3 CRC32 hesaplanır.
+              </div>
+              <div id="autopack-staging-total-info">0 dosya seçili</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 2: Sürüm Geçmişi & Rollback -->
+        <div id="autopack-view-history" class="autopack-tab-pane" hidden>
+          <div class="card" style="margin-bottom:16px;">
+            <div class="card-head-modern" style="padding-bottom:12px;margin-bottom:14px;">
+              <div class="card-head-modern__left">
+                <div class="card-head-modern__icon"><i data-i="history"></i></div>
+                <div>
+                  <h3 class="card-head-modern__title">Yayınlanan Yama Sürümleri</h3>
+                  <p class="card-head-modern__desc">Daha önce yayınlanmış tüm güncellemeler ve anında geri alma (Rollback).</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="table-wrap">
+              <table class="table">
+                <thead>
+                  <tr>
+                    <th style="width:120px;">Sürüm</th>
+                    <th style="width:180px;">Yayınlanma Tarihi</th>
+                    <th style="width:110px;">Dosya Sayısı</th>
+                    <th style="width:120px;">Toplam Boyut</th>
+                    <th>Yama Notu</th>
+                    <th style="width:130px;text-align:right;">İşlem</th>
+                  </tr>
+                </thead>
+                <tbody id="autopack-history-tbody">
+                  <tr>
+                    <td colspan="6" class="muted text-center" style="padding:24px;">Henüz yayınlanmış bir sürüm bulunmuyor.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 3: Patcher Duyuru & Haberler -->
+        <div id="autopack-view-news" class="autopack-tab-pane" hidden>
+          <div class="grid grid--2" style="align-items:start;gap:16px;">
+            <!-- Left: Edit Form -->
+            <div class="card" style="padding:16px;">
+              <div class="card-head-modern" style="padding-bottom:12px;margin-bottom:14px;">
+                <div class="card-head-modern__left">
+                  <div class="card-head-modern__icon"><i data-i="layout"></i></div>
+                  <div>
+                    <h3 class="card-head-modern__title">Patcher İçi Duyuru & Tema Editörü</h3>
+                    <p class="card-head-modern__desc">Launcher açıldığında görünen haber ve banner alanını anlık canlı yönetin.</p>
+                  </div>
+                </div>
+              </div>
+
+              <form id="autopack-news-form">
+                <!-- Skin Selection -->
+                <div class="field" style="margin-bottom:12px;">
+                  <label class="label" for="ap-news-skin-select">Patcher Tasarım Şablonu (1202 × 702 px Uyumlu)</label>
+                  <div class="select-wrap">
+                    <select class="input" id="ap-news-skin-select">
+                      <option value="official" selected>Resmi Metin2 Klasik (1202 × 702 px)</option>
+                      <option value="modern">Modern Cyber-Flame NextGen (1202 × 702 px)</option>
+                      <option value="minimal">Karanlık Altın Minimal (1000 × 600 px)</option>
+                      <option value="custom">Özel HTML Tasarım (Yükle / Yapıştır)</option>
+                    </select>
+                  </div>
+                  <span class="hint">Tüm şablonlar Metin2 TorrentPatch pencere boyut standardına (1202×702) tam uyumludur.</span>
+                </div>
+
+                <!-- Custom HTML upload & editor (Only visible when skin === 'custom') -->
+                <div id="ap-news-custom-box" hidden style="margin-bottom:14px;background:var(--surface-2);border:1px dashed var(--border);border-radius:8px;padding:12px;">
+                  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+                    <label class="label" style="margin:0;" for="ap-news-custom-html">Özel Tasarım HTML & CSS Kodu</label>
+                    <label class="btn btn--secondary btn--xs" style="cursor:pointer;margin:0;">
+                      <i data-i="upload-cloud"></i> HTML Yükle
+                      <input type="file" id="ap-news-upload-file" accept=".html,.htm" style="display:none;">
+                    </label>
+                  </div>
+                  <textarea class="input mono" id="ap-news-custom-html" rows="7" placeholder="<!DOCTYPE html>&#10;<html>... kendi tasarımınızı buraya yapıştırın veya dosya yükleyin ...</html>" style="font-size:12px;"></textarea>
+                  <span class="hint">Yüklediğiniz veya yazdığınız kod sağ taraftaki önizlemede anında canlı görüntülenir.</span>
+                </div>
+
+                <!-- Editor Sub-Tabs -->
+                <div class="tabs" style="margin-bottom:14px;border-bottom:1px solid var(--border);display:flex;gap:4px;">
+                  <button type="button" class="tab-btn is-active" data-ap-subtab="images" style="padding:6px 12px;font-size:12px;border:none;background:none;cursor:pointer;font-weight:600;border-bottom:2px solid var(--accent);color:var(--text);"><i data-i="image"></i> Logo & Görseller</button>
+                  <button type="button" class="tab-btn" data-ap-subtab="links" style="padding:6px 12px;font-size:12px;border:none;background:none;cursor:pointer;font-weight:600;color:var(--muted);"><i data-i="link"></i> Üst Menü Linkleri</button>
+                  <button type="button" class="tab-btn" data-ap-subtab="texts" style="padding:6px 12px;font-size:12px;border:none;background:none;cursor:pointer;font-weight:600;color:var(--muted);"><i data-i="type-in"></i> Manşet & Yazılar</button>
+                </div>
+
+                <!-- Section 1: Logo & Görseller -->
+                <div id="ap-tab-images" class="ap-subtab-pane">
+                  <div style="display:flex;flex-direction:column;gap:10px;margin-bottom:14px;">
+                    
+                    <!-- Logo Row -->
+                    <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:6px;padding:10px;display:flex;align-items:center;justify-content:space-between;gap:12px;">
+                      <div style="display:flex;align-items:center;gap:10px;">
+                        <img id="ap-thumb-logo" src="/patch/patch/images/logo.png" style="height:32px;max-width:130px;object-fit:contain;background:#09090b;padding:2px;border-radius:4px;border:1px solid var(--border);" alt="Logo">
+                        <div>
+                          <strong style="font-size:12px;display:block;">Launcher Logosu (logo.png)</strong>
+                          <span class="muted sm">Önerilen: 400 × 96 px şeffaf PNG</span>
+                        </div>
+                      </div>
+                      <label class="btn btn--secondary btn--sm" style="cursor:pointer;margin:0;">
+                        <i data-i="upload-cloud"></i> Değiştir
+                        <input type="file" id="ap-upload-logo" data-ap-upload="logo" accept="image/*" style="display:none;">
+                      </label>
+                    </div>
+
+                    <!-- Sol Resim (sag.jpg) Row -->
+                    <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:6px;padding:10px;display:flex;align-items:center;justify-content:space-between;gap:12px;">
+                      <div style="display:flex;align-items:center;gap:10px;">
+                        <img id="ap-thumb-sag" src="/patch/patch/images/sag.jpg" style="height:38px;width:84px;object-fit:cover;border-radius:4px;border:1px solid var(--border);" alt="Sol Manşet">
+                        <div>
+                          <strong style="font-size:12px;display:block;">Sol Geniş Vitrin (sag.jpg)</strong>
+                          <span class="muted sm">Geniş Manşet: 682 × 309 px</span>
+                        </div>
+                      </div>
+                      <label class="btn btn--secondary btn--sm" style="cursor:pointer;margin:0;">
+                        <i data-i="upload-cloud"></i> Değiştir
+                        <input type="file" id="ap-upload-sag" data-ap-upload="sag" accept="image/*" style="display:none;">
+                      </label>
+                    </div>
+
+                    <!-- Sağ Resim (sol.jpg) Row -->
+                    <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:6px;padding:10px;display:flex;align-items:center;justify-content:space-between;gap:12px;">
+                      <div style="display:flex;align-items:center;gap:10px;">
+                        <img id="ap-thumb-sol" src="/patch/patch/images/sol.jpg" style="height:38px;width:42px;object-fit:cover;border-radius:4px;border:1px solid var(--border);" alt="Sağ Vitrin">
+                        <div>
+                          <strong style="font-size:12px;display:block;">Sağ Yan Vitrin (sol.jpg)</strong>
+                          <span class="muted sm">Alevli Canavar: 341 × 309 px</span>
+                        </div>
+                      </div>
+                      <label class="btn btn--secondary btn--sm" style="cursor:pointer;margin:0;">
+                        <i data-i="upload-cloud"></i> Değiştir
+                        <input type="file" id="ap-upload-sol" data-ap-upload="sol" accept="image/*" style="display:none;">
+                      </label>
+                    </div>
+
+                    <!-- Arka Plan (arka.jpg) Row -->
+                    <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:6px;padding:10px;display:flex;align-items:center;justify-content:space-between;gap:12px;">
+                      <div style="display:flex;align-items:center;gap:10px;">
+                        <img id="ap-thumb-arka" src="/patch/patch/images/arka.jpg" style="height:38px;width:84px;object-fit:cover;border-radius:4px;border:1px solid var(--border);" alt="Arka Plan">
+                        <div>
+                          <strong style="font-size:12px;display:block;">Launcher Arka Planı (arka.jpg)</strong>
+                          <span class="muted sm">Savaşçı/Sura Fonu: 1188 × 548 px</span>
+                        </div>
+                      </div>
+                      <label class="btn btn--secondary btn--sm" style="cursor:pointer;margin:0;">
+                        <i data-i="upload-cloud"></i> Değiştir
+                        <input type="file" id="ap-upload-arka" data-ap-upload="arka" accept="image/*" style="display:none;">
+                      </label>
+                    </div>
+
+                  </div>
+                </div>
+
+                <!-- Section 2: Üst Menü Linkleri -->
+                <div id="ap-tab-links" class="ap-subtab-pane" hidden>
+                  <div style="font-weight:600;font-size:12px;color:var(--text);margin-bottom:8px;">1. Sıra (Büyük Menü)</div>
+                  <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:12px;">
+                    <div class="field">
+                      <label class="label sm" for="ap-link-account">HESABIM Linki</label>
+                      <input class="input input--sm mono" type="text" id="ap-link-account" placeholder="http://.../user" value="http://www.runikmt2.com/user">
+                    </div>
+                    <div class="field">
+                      <label class="label sm" for="ap-link-events">ETKİNLİKLER Linki</label>
+                      <input class="input input--sm mono" type="text" id="ap-link-events" placeholder="http://.../konular" value="http://www.runikmt2.com/konular">
+                    </div>
+                    <div class="field">
+                      <label class="label sm" for="ap-link-register">KAYIT OL Linki</label>
+                      <input class="input input--sm mono" type="text" id="ap-link-register" placeholder="http://.../kayit-ol" value="http://www.runikmt2.com/kayit-ol">
+                    </div>
+                  </div>
+
+                  <div style="font-weight:600;font-size:12px;color:var(--text);margin-bottom:8px;">2. Sıra (Alt Menü & Sosyal)</div>
+                  <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px;">
+                    <div class="field">
+                      <label class="label sm" for="ap-link-website">SİTEMİZ</label>
+                      <input class="input input--sm mono" type="text" id="ap-link-website" placeholder="http://.../anasayfa" value="http://www.runikmt2.com/anasayfa">
+                    </div>
+                    <div class="field">
+                      <label class="label sm" for="ap-link-wiki">WİKİ</label>
+                      <input class="input input--sm mono" type="text" id="ap-link-wiki" placeholder="http://.../wiki" value="http://www.runikmt2.com/">
+                    </div>
+                    <div class="field">
+                      <label class="label sm" for="ap-link-support">DESTEK</label>
+                      <input class="input input--sm mono" type="text" id="ap-link-support" placeholder="http://.../destek" value="http://www.runikmt2.com/destek">
+                    </div>
+                    <div class="field">
+                      <label class="label sm" for="ap-link-blog">BLOG</label>
+                      <input class="input input--sm mono" type="text" id="ap-link-blog" placeholder="http://.../blog" value="http://www.runikmt2.com/konular">
+                    </div>
+                    <div class="field">
+                      <label class="label sm" for="ap-link-youtube">YOUTUBE ▶</label>
+                      <input class="input input--sm mono" type="text" id="ap-link-youtube" placeholder="https://youtube.com/..." value="http://www.runikmt2.com/test/test/">
+                    </div>
+                    <div class="field">
+                      <label class="label sm" for="ap-link-facebook">FACEBOOK f</label>
+                      <input class="input input--sm mono" type="text" id="ap-link-facebook" placeholder="https://facebook.com/..." value="https://www.facebook.com/runikmt2official/">
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Section 3: Manşet & Yazılar -->
+                <div id="ap-tab-texts" class="ap-subtab-pane" hidden>
+                  <div class="field" style="margin-bottom:10px;">
+                    <label class="label sm" for="ap-news-server-status">Sunucu Durumu Rozeti</label>
+                    <input class="input input--sm" type="text" id="ap-news-server-status" placeholder="ONLINE (Kararlı)" value="ONLINE (Kararlı)">
+                  </div>
+
+                  <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:6px;padding:10px;margin-bottom:10px;">
+                    <div style="font-weight:600;font-size:12px;color:var(--accent);margin-bottom:6px;">1. Sol Kutu (Geniş Vitrin)</div>
+                    <div class="field" style="margin-bottom:8px;">
+                      <label class="label sm" for="ap-news-banner-title">Başlık</label>
+                      <input class="input input--sm" type="text" id="ap-news-banner-title" placeholder="Şan ve şöhret için savaş!" value="Şan ve şöhret için savaş!">
+                    </div>
+                    <div class="field" style="margin-bottom:8px;">
+                      <label class="label sm" for="ap-news-banner-desc">Açıklama</label>
+                      <textarea class="input" id="ap-news-banner-desc" rows="2" style="font-size:12px;" placeholder="Güney kesimlerinin efsaneleşmiş savaşlarından...">Güney kesimlerinin efsaneleşmiş savaşlarından kendini kurtarabilecek misin? Herkes kendi topraklarının peşinde! Bu rekabette avcı mı olacaksın yoksa avlanan mı? Bu efsanevi rekabette çan sesleri çoktan duyulmaya başladı; şimdi işe koyulma vakti! Hırs git gide zirveye yükselmeye devam ediyor...</textarea>
+                    </div>
+                  </div>
+
+                  <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:6px;padding:10px;margin-bottom:10px;">
+                    <div style="font-weight:600;font-size:12px;color:var(--accent);margin-bottom:6px;">2. Sağ Kutu (Alevli Canavar Vitrini)</div>
+                    <div class="field" style="margin-bottom:8px;">
+                      <label class="label sm" for="ap-news-second-title">Başlık</label>
+                      <input class="input input--sm" type="text" id="ap-news-second-title" placeholder="Runik Metin2'ye hosgeldiniz!" value="Runik Metin2'ye hosgeldiniz!">
+                    </div>
+                    <div class="field" style="margin-bottom:8px;">
+                      <label class="label sm" for="ap-news-second-desc">Açıklama</label>
+                      <textarea class="input" id="ap-news-second-desc" rows="2" style="font-size:12px;" placeholder="Efsanevi rekabette çan sesleri...">Efsanevi rekabette çan sesleri duyulmaya başladı!</textarea>
+                    </div>
+                  </div>
+                </div>
+                <div class="card__foot" style="padding-top:12px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;">
+                  <span class="muted sm" style="display:flex;align-items:center;gap:4px;"><span style="width:7px;height:7px;background:var(--success);border-radius:50%;display:inline-block;"></span> Yazarken sağda canlı güncellenir</span>
+                  <button type="submit" class="btn btn--primary" id="ap-news-save-btn"><i data-i="save"></i>Duyuruları Kaydet ve Yayınla</button>
+                </div>
+              </form>
+            </div>
+
+            <!-- Right: Live Iframe Preview & Dimensions -->
+            <div class="card" style="padding:16px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:8px;">
+                <div style="font-weight:600;font-size:13px;display:flex;align-items:center;gap:6px;">
+                  <i data-i="monitor"></i> Patcher Canlı Önizleme
+                  <span class="badge badge--success" style="font-size:10px;padding:1px 6px;">CANLI</span>
+                </div>
+                <div style="display:flex;gap:6px;align-items:center;">
+                  <div class="btn-group" style="display:inline-flex;">
+                    <button type="button" class="btn btn--sm btn--secondary is-active" id="ap-preview-mode-frame" title="Tam 1202×702 Metin2 Patcher Penceresi"><i data-i="layout"></i>Tam Patcher (1202×702)</button>
+                    <button type="button" class="btn btn--sm btn--ghost" id="ap-preview-mode-raw" title="Yalnızca İframe İçeriği"><i data-i="files"></i>İframe</button>
+                  </div>
+                  <button type="button" class="btn btn--icon btn--sm btn--ghost" id="ap-preview-btn-modal" title="1:1 Büyüt (Modalda Aç)"><i data-i="maximize"></i></button>
+                  <button type="button" class="btn btn--ghost btn--sm" id="ap-news-refresh-iframe" title="Sunucudan Yeniden Çek"><i data-i="refresh-cw"></i>Yenile</button>
+                </div>
+              </div>
+
+              <!-- Patcher Outer Frame (Scaled 1202 x 702 container) -->
+              <div id="ap-preview-wrapper" style="border:1px solid var(--border);border-radius:8px;overflow:hidden;background:#0d1117;box-shadow:inset 0 0 14px rgba(0,0,0,0.6);position:relative;">
+                
+                <!-- Metin2 Launcher Simulated Shell (Visible in 'frame' mode) -->
+                <div id="ap-simulated-shell" style="background:#0c0a09;border-bottom:1px solid #45341d;padding:8px 12px;display:flex;justify-content:space-between;align-items:center;font-size:11px;color:#c7b69b;">
+                  <div style="display:flex;align-items:center;gap:8px;">
+                    <span style="display:inline-block;width:10px;height:10px;background:#e52e2e;border-radius:2px;border:1px solid #8e1f1f;"></span>
+                    <strong style="color:#f59e0b;letter-spacing:0.5px;">Metin2 TorrentPatch</strong>
+                    <span class="muted sm">| 1202 × 702 Standart</span>
+                  </div>
+                  <div style="display:flex;gap:8px;font-family:monospace;font-size:11px;">
+                    <span style="cursor:pointer;" title="Simüle Küçült">_</span>
+                    <span style="cursor:pointer;color:#ef4444;" title="Simüle Kapat">✕</span>
+                  </div>
+                </div>
+
+                <!-- Main Iframe Container -->
+                <div id="ap-iframe-holder" style="width:100%;min-height:260px;position:relative;background:#060709;overflow:hidden;">
+                  <iframe id="ap-news-preview-frame" style="width:1202px;height:548px;border:none;display:block;transform-origin:0 0;" title="Patcher News Preview"></iframe>
+                </div>
+
+                <!-- Metin2 Bottom Progress Bar Simulation -->
+                <div id="ap-simulated-bottom" style="background:#0c0a09;border-top:1px solid #45341d;padding:10px 14px;display:flex;justify-content:space-between;align-items:center;font-size:11px;">
+                  <div style="display:flex;flex-direction:column;gap:3px;flex:1;max-width:65%;">
+                    <div style="display:flex;justify-content:space-between;color:#a8a29e;font-size:10px;">
+                      <span>İndirme bitti! Oyun güncel.</span>
+                      <span class="mono">100%</span>
+                    </div>
+                    <div style="height:6px;background:#1c1815;border:1px solid #5a4625;border-radius:2px;overflow:hidden;">
+                      <div style="width:100%;height:100%;background:linear-gradient(90deg, #b45309, #22c55e);"></div>
+                    </div>
+                  </div>
+                  <div style="display:flex;align-items:center;gap:10px;">
+                    <span style="font-size:16px;cursor:pointer;" title="Ayarlar">⚙</span>
+                    <button type="button" class="btn btn--sm" style="background:linear-gradient(180deg,#22c55e,#15803d);color:#fff;font-weight:bold;border:1px solid #4ade80;padding:4px 18px;border-radius:4px;cursor:pointer;">OYUNA BAŞLA</button>
+                  </div>
+                </div>
+              </div>
+
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;" class="muted sm">
+                <span>Oyuncuların launcher'ında görüntülenen gerçek sayfa: <code class="mono">/patch/patch/index.html</code></span>
+                <span class="mono">1202 × 702 px</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 4: Patcher Yapılandırması -->
+        <div id="autopack-view-settings" class="autopack-tab-pane" hidden>
+          <div class="card" style="max-width:860px;margin-bottom:16px;padding:16px;">
+            <div class="card-head-modern" style="padding-bottom:12px;margin-bottom:14px;">
+              <div class="card-head-modern__left">
+                <div class="card-head-modern__icon"><i data-i="settings"></i></div>
+                <div>
+                  <h3 class="card-head-modern__title">Patcher & Dağıtım Yapılandırması</h3>
+                  <p class="card-head-modern__desc">OtoPack sunucu yolları, client dizini ve istemci başlatıcı ayarları.</p>
+                </div>
+              </div>
+            </div>
+
+            <form id="autopack-settings-form">
+              <div class="field" style="margin-bottom:14px;">
+                <label class="label" for="ap-set-client-path">Yerel Client / Geliştirme Klasörü</label>
+                <div class="input-with-icon">
+                  <span class="input-icon-left"><i data-i="folder"></i></span>
+                  <input class="input mono" type="text" id="ap-set-client-path" name="client_path" placeholder="C:\Users\...\Client" value="C:\Users\Ozan\Desktop\İşler\anka2_v5.0_Stable\Client">
+                </div>
+                <span class="hint">"Client'tan Senkronize Et" butonuna basıldığında bu klasördeki pack, root, locale vb. dosyalar taranır.</span>
+              </div>
+
+              <div class="field" style="margin-bottom:14px;">
+                <label class="label" for="ap-set-patch-url">Yama Dağıtım URL'si (Patch Base URL)</label>
+                <div class="input-with-icon">
+                  <span class="input-icon-left"><i data-i="globe"></i></span>
+                  <input class="input mono" type="text" id="ap-set-patch-url" name="patch_url" placeholder="http://localhost/patch/" value="http://localhost/patch/">
+                </div>
+                <span class="hint">metin2torrent.config.xml içindeki <code class="mono">crcpatch_url</code> parametresine yazılır.</span>
+              </div>
+
+              <div class="field" style="margin-bottom:14px;">
+                <label class="label" for="ap-set-run-path">Başlatılacak Oyun İkili Dosyası (Run Path)</label>
+                <div class="input-with-icon">
+                  <span class="input-icon-left"><i data-i="play"></i></span>
+                  <input class="input mono" type="text" id="ap-set-run-path" name="run_path" placeholder="metin2client.bin" value="metin2client.bin">
+                </div>
+                <span class="hint">Patcher'da "OYUNA BAŞLA" butonuna tıklandığında çalıştırılacak dosya adı.</span>
+              </div>
+
+              <div class="card__foot" style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border);display:flex;justify-content:flex-end;">
+                <button type="submit" class="btn btn--primary" id="ap-set-save-btn"><i data-i="save"></i>Ayarları Kaydet</button>
+              </div>
+            </form>
+          </div>
+        </div>
+
+        <!-- Publish Modal -->
+        <dialog class="modal modal--md" id="autopack-publish-modal">
+          <div class="modal__card">
+            <div class="modal__head">
+              <h2>Yeni Yama Sürümü Yayınla</h2>
+              <button class="btn btn--icon" id="autopack-publish-close" aria-label="Kapat"><i data-i="x"></i></button>
+            </div>
+            <div class="modal__body">
+              <p style="font-size:13px;color:var(--text);margin-bottom:14px;">
+                Staging alanındaki tüm değişen ve yeni dosyalar <strong>LZO1X (mt2lz)</strong> algoritması ile sıkıştırılarak <code class="mono">crclist</code> güncellenecek ve canlıya alınacaktır.
+              </p>
+
+              <div class="field" style="margin-bottom:14px;">
+                <label class="label" for="autopack-pub-version">Sürüm Numarası (Torrent Formatı: X.X.X.X)</label>
+                <input class="input mono" type="text" id="autopack-pub-version" value="0.0.0.2" placeholder="0.0.0.2" required>
+                <span class="hint">Metin2 TorrentPatch standardı 4 haneli sürüm gerektirir (Örn: 0.0.0.2).</span>
+              </div>
+
+              <div class="field" style="margin-bottom:14px;">
+                <label class="label" for="autopack-pub-changelog">Yama Notları / Değişiklik Özeti</label>
+                <textarea class="input" id="autopack-pub-changelog" rows="4" placeholder="- Yeni zindan dosyaları eklendi&#10;- root.epk zırh modelleri güncellendi"></textarea>
+              </div>
+
+              <div id="autopack-publish-summary" style="background:var(--surface-2);border:1px solid var(--border);border-radius:8px;padding:12px;font-size:12px;color:var(--muted);margin-bottom:14px;">
+                Yayınlanacak dosya analizi yapılıyor…
+              </div>
+
+              <div id="autopack-publish-progress" hidden style="margin-bottom:14px;">
+                <div style="font-size:12px;font-weight:600;margin-bottom:6px;" id="autopack-publish-status-text">LZO sıkıştırma başlatılıyor…</div>
+                <div style="height:6px;background:var(--border);border-radius:3px;overflow:hidden;">
+                  <div id="autopack-publish-bar" style="height:100%;width:0%;background:var(--accent);transition:width 0.3s ease;"></div>
+                </div>
+              </div>
+            </div>
+            <div class="modal__foot" style="display:flex;justify-content:flex-end;gap:8px;">
+              <button type="button" class="btn btn--secondary" id="autopack-publish-cancel">Vazgeç</button>
+              <button type="button" class="btn btn--primary" id="autopack-publish-confirm"><i data-i="upload-cloud"></i>Sıkıştır & Yayınla</button>
+            </div>
+          </div>
+        </dialog>
+
+        <!-- Patcher Interactive Preview Modal (Exact 1202 × 702 px) -->
+        <dialog class="modal modal--xl" id="autopack-preview-modal" style="max-width:1202px;width:1202px;padding:0;background:transparent;border:none;">
+          <div style="width:1202px;height:702px;background:#000;border:2px solid #5a4625;border-radius:4px;overflow:hidden;box-shadow:0 12px 50px rgba(0,0,0,0.95);display:flex;flex-direction:column;justify-content:space-between;font-family:'Segoe UI',sans-serif;margin:0 auto;">
+            <!-- Patcher Top Bar (36px) -->
+            <div style="height:36px;background:linear-gradient(180deg,#241912 0%,#140d09 100%);border-bottom:1px solid #5a3c1c;display:flex;align-items:center;justify-content:space-between;padding:0 14px;user-select:none;">
+              <div style="display:flex;align-items:center;gap:10px;">
+                <span style="display:inline-block;width:10px;height:10px;background:#e52e2e;border:1px solid #8e1f1f;border-radius:2px;"></span>
+                <span style="color:#d4af37;font-weight:bold;letter-spacing:1px;font-size:13px;">METIN2 TORRENT PATCH</span>
+                <span style="font-size:11px;color:#8a7662;" id="autopack-prev-status-text">| 1202 × 702 Standart Pencere</span>
+              </div>
+              <div style="display:flex;align-items:center;gap:12px;">
+                <span style="color:#8a7662;font-family:monospace;cursor:pointer;" title="Simüle Küçült">_</span>
+                <button type="button" class="btn btn--icon btn--sm" id="autopack-prev-close" style="color:#d4af37;background:rgba(0,0,0,0.4);border:1px solid #5a3c1c;padding:2px 6px;cursor:pointer;"><i data-i="x"></i></button>
+              </div>
+            </div>
+
+            <!-- News Iframe Container (Full 594px height filling the 1202x702 frame) -->
+            <div style="flex:1;width:100%;height:594px;background:#000;overflow:hidden;position:relative;">
+              <iframe id="autopack-prev-iframe" src="/patch/patch/index.html" style="width:100%;height:100%;border:none;display:block;"></iframe>
+            </div>
+
+            <!-- Patcher Bottom Controls (72px) -->
+            <div style="height:72px;background:#130e0b;border-top:2px solid #4a3219;padding:12px 20px;display:flex;align-items:center;justify-content:space-between;gap:16px;user-select:none;">
+              <div style="flex:1;max-width:70%;">
+                <div style="display:flex;justify-content:space-between;font-size:11.5px;color:#baa080;margin-bottom:6px;">
+                  <span id="autopack-prev-step-text">Dosyalar kontrol edildi. Oyun oynamaya hazır.</span>
+                  <span id="autopack-prev-pct-text" class="mono" style="color:#4ade80;font-weight:bold;">100%</span>
+                </div>
+                <div style="height:10px;background:#20140c;border:1px solid #4a3219;border-radius:2px;overflow:hidden;">
+                  <div style="height:100%;width:100%;background:linear-gradient(90deg,#9e2a14,#df4b26,#22c55e);"></div>
+                </div>
+              </div>
+
+              <div style="display:flex;align-items:center;gap:14px;">
+                <span style="font-size:18px;color:#d4af37;cursor:pointer;" title="Ayarlar (Config)">⚙</span>
+                <button type="button" class="btn btn--lg" style="background:linear-gradient(180deg,#3ea427 0%,#247414 100%);border:1px solid #57d436;color:#ffffff;font-weight:900;letter-spacing:1px;font-size:15px;padding:10px 36px;box-shadow:0 0 15px rgba(62,164,39,0.4);border-radius:4px;cursor:pointer;">
+                  OYUNA BAŞLA
+                </button>
+              </div>
             </div>
           </div>
         </dialog>

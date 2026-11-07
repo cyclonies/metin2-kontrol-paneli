@@ -30,6 +30,12 @@ storage/tmp/*
 storage/logs/*
 storage/cache/*
 storage/avatars/*
+storage/patch/staging/
+storage/patch/public/0.*/
+storage/patch/history/
+storage/patch/*.json
+storage/patch/public/*.xml
+storage/patch/public/patch/news_data.json
 !storage/sessions/.gitkeep
 !storage/tmp/.gitkeep
 !storage/logs/.gitkeep

@@ -6,6 +6,9 @@ DirectoryIndex index.php
 <IfModule mod_rewrite.c>
     RewriteEngine On
 
+    # --- AutoPack Patcher Dağıtım Dosyaları ----------------------------------------------------
+    RewriteRule ^patch/(.*)$ router.php [L,QSA]
+
     # --- Gizli klasörler ve dosyalar asla sunulmaz ---------------------------------------------
     RewriteRule ^(app|storage|vendor|bridge|node_modules)(/|$) - [F,L]
     RewriteRule (^|/)\.(?!well-known/) - [F,L]

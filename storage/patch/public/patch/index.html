@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="tr" dir="ltr">
+<head>
+    <meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Kraliyet Metin2</title>
+    <link rel="stylesheet" href="css/style.css">
+    <style>
+      * { box-sizing: border-box; }
+      html, body {
+        overflow: hidden;
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100vh;
+        background: #000 url('images/arka.jpg?v=1794011682') no-repeat center top;
+        font-family: 'Segoe UI', Tahoma, Arial, sans-serif;
+        user-select: none;
+      }
+      #content_wrapper {
+        width: 1057px;
+        height: 548px;
+        margin: 0 auto;
+        position: relative;
+      }
+      #logo_wrapper {
+        padding-top: 6px;
+      }
+      .navi li {
+        display: inline;
+        list-style-type: none;
+        margin: 0 15px 0 0;
+      }
+      .navi a {
+        color: #f4cc6a;
+        text-decoration: none;
+        font-weight: bold;
+        transition: color 0.15s;
+      }
+      .navi a:hover {
+        color: #fff9d5;
+        text-shadow: 0 0 6px rgba(244,204,106,0.6);
+      }
+      #navi_wrapper1 {
+        border-bottom: 1px solid #7a4e21;
+        margin-top: 10px;
+        width: 584px;
+      }
+      #navi_wrapper1 li {
+        font-size: 20px;
+      }
+      #navi_wrapper2 {
+        width: 584px;
+        float: left;
+        margin-top: 4px;
+      }
+      #navi_wrapper2 li {
+        font-size: 14px;
+      }
+      #navi2 img {
+        position: relative;
+        top: 3px;
+        border: 0;
+        vertical-align: middle;
+      }
+      .clearfix:after {
+        content: ".";
+        clear: both;
+        display: block;
+        visibility: hidden;
+        height: 0;
+      }
+      .panel_wrapper {
+        position: relative;
+        text-align: center;
+        width: 100%;
+        margin-top: 20px;
+      }
+      .panel_wrapper ul {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        display: flex;
+        gap: 12px;
+        justify-content: center;
+      }
+      .panel_wrapper ul li.panel {
+        height: 309px;
+        list-style-type: none;
+        overflow: hidden;
+        border: 1px solid #716c5a;
+        padding: 2px;
+        background: #0c0602;
+        position: relative;
+        box-shadow: 0 4px 15px rgba(0,0,0,0.8);
+      }
+      .panel_wrapper ul li.panel img {
+        display: block;
+        object-fit: cover;
+      }
+      .panel_wrapper .caption {
+        background: rgba(0,0,0,0.72);
+        bottom: 0;
+        left: 0;
+        right: 0;
+        padding: 12px 18px 16px;
+        position: absolute;
+        height: 115px;
+        text-align: center;
+        box-sizing: border-box;
+      }
+      .caption h3 {
+        text-transform: uppercase;
+        color: #fff;
+        font-size: 15px;
+        margin: 0 0 6px;
+        font-weight: 800;
+        letter-spacing: 0.5px;
+        text-shadow: 1px 1px 2px #000;
+      }
+      .caption p {
+        color: #eaeaea;
+        font-size: 12px;
+        line-height: 1.45;
+        margin: 0;
+      }
+    </style>
+</head>
+<body>
+    <div id="content_wrapper">
+        <div id="logo_wrapper">
+            <img src="images/logo.png?v=1794011682" alt="Kraliyet Metin2" width="400" height="96">
+        </div>
+        <div id="navi_wrapper1">
+            <ul id="navi1" class="navi">
+                <li class="first_li"><a href="#" target="_blank">HESABIM</a></li>
+                <li><a href="#" target="_blank">ETKİNLİKLER</a></li>
+                <li><a href="#" target="_blank">KAYIT OL</a></li>
+            </ul>
+        </div>
+        <div class="clearfix">
+            <div id="navi_wrapper2">
+                <ul id="navi2" class="navi">
+                    <li><a href="#" target="_blank">SİTEMİZ</a></li>
+                    <li><a href="#" target="_blank">WİKİ</a></li>
+                    <li><a href="#" target="_blank">DESTEK</a></li>
+                    <li><a href="#" target="_blank">BLOG</a></li>
+                    <li><a href="#" target="_blank">YOUTUBE <img src="images/you.png?v=1794011682" alt="YOUTUBE" width="15" height="15"></a></li>
+                    <li><a href="#" target="_blank">FACEBOOK <img src="images/face.png?v=1794011682" alt="FACEBOOK" width="15" height="15"></a></li>
+                </ul>
+            </div>
+        </div>
+        <div id="double-single" class="panel_wrapper">
+            <ul class="clearfix">
+                <li class="panel" style="width: 682px;">
+                    <img src="images/sag.jpg?v=1794011682" width="682" height="309" alt="ŞAN VE ŞÖHRET İÇİN SAVAŞ!">
+                    <div class="caption">
+                        <h3>ŞAN VE ŞÖHRET İÇİN SAVAŞ!</h3>
+                        <p>Efsanevi krallık savaşları ve yeni zindanlar açıldı.</p>
+                    </div>
+                </li>
+                <li class="panel" style="width: 341px;">
+                    <img src="images/sol.jpg?v=1794011682" width="341" height="309" alt="Büyük Turnuva Başladı">
+                    <div class="caption">
+                        <h3>Büyük Turnuva Başladı</h3>
+                        <p>1.ye 10.000 TL ödül!</p>
+                    </div>
+                </li>
+            </ul>
+        </div>
+    </div>
+</body>
+</html>
