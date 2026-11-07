@@ -261,6 +261,16 @@ final class AutoPack
                 'modified' => $modified,
                 'unchanged' => $unchanged,
                 'deleted' => $deleted,
+                /*
+                 * Staging'de olmayan her dosya "silinmiş" sayılır ve yeni crclist'e girmez;
+                 * yani oyuncunun client'ından kalkar. Staging'e yalnızca değişen dosyaları
+                 * koymak, geri kalan her şeyi silmek anlamına gelir. Bu yüzden ayrıca uyarılır.
+                 */
+                'partial_warning' => $deleted > 0 && $unchanged === 0 && $added + $modified < $deleted
+                    ? "Staging'de yalnızca {$added} yeni / {$modified} değişmiş dosya var ama etkin sürümde "
+                        . "{$deleted} dosya daha kayıtlı. Bu hâliyle yayınlarsanız o {$deleted} dosya "
+                        . 'oyuncuların client\'ından silinir. Staging her zaman client\'ın TAMAMINI içermelidir.'
+                    : '',
                 'total_bytes' => $totalBytes,
                 'total_size_fmt' => self::formatBytes($totalBytes),
                 'has_changes' => ($added > 0 || $modified > 0 || $deleted > 0),
@@ -1771,6 +1781,20 @@ XML;
             }
             $state['public_dir'] = $cleanDir;
             $res['public_dir'] = $cleanDir;
+
+            // Kaydedildi ama kullanılabilir mi? Değilse paketler varsayılan dizine gider.
+            if ($cleanDir !== '') {
+                if (!is_dir($cleanDir)) {
+                    @mkdir($cleanDir, 0755, true);
+                }
+                if (!is_dir($cleanDir)) {
+                    $res['public_dir_warning'] = 'Klasör kaydedildi ama sunucuda bulunamadı ve oluşturulamadı. '
+                        . 'Paketler siz bu klasörü oluşturana kadar panelin kendi dizinine yazılır ve oyuncular erişemez.';
+                } elseif (!is_writable($cleanDir)) {
+                    $res['public_dir_warning'] = 'Klasör kaydedildi ama panelin oraya yazma izni yok. '
+                        . 'Paketler izin verilene kadar panelin kendi dizinine yazılır.';
+                }
+            }
         }
         self::saveState($state);
 
@@ -1810,12 +1834,19 @@ XML;
 
         $pendingVer = trim((string) ($state['pending_version'] ?? ''));
         $pendingReady = $pendingVer !== '' && is_file(self::publicDir() . '/' . $pendingVer . '/crclist');
+        $publicDirStatus = self::publicDirStatus();
+        $packaging = self::packagingStatus();
 
         return [
             'active_version' => $activeVer,
             'pending_version' => $pendingVer,
             'pending_ready' => $pendingReady,
-            'public_dir' => self::publicDir(),
+            'public_dir' => $publicDirStatus['effective'],
+            'public_dir_setting' => $publicDirStatus['configured'],
+            'public_dir_ok' => $publicDirStatus['ok'],
+            'public_dir_reason' => $publicDirStatus['reason'],
+            'packaging_ok' => $packaging['ok'],
+            'packaging_reason' => $packaging['reason'],
             'last_published_at' => $state['last_published_at'] ?? 0,
             'last_published_fmt' => !empty($state['last_published_at']) ? date('d/m/Y H:i', (int) $state['last_published_at']) : 'Hiç yayınlanmadı',
             'base_url' => $baseUrl,
@@ -2193,6 +2224,93 @@ XML;
                 . 'Patcher için web sunucusunda ayrı bir klasör kullanın.'
             );
         }
+    }
+
+    /**
+     * Ayarlanan yayın klasörünün gerçekten kullanılabilir olup olmadığını söyler.
+     *
+     * publicDir() kullanılamayan bir yolda sessizce varsayılana düşer. Sessiz düşüş,
+     * paketlerin web'e kapalı bir dizine yazılıp kimsenin fark etmemesi demek; bu yüzden
+     * ayarlanan değer ile fiilen kullanılan değer panelde ayrı ayrı gösterilir.
+     *
+     * @return array{configured: string, effective: string, ok: bool, reason: string}
+     */
+    /**
+     * Bu sunucunun paketleme yapıp yapamayacağını söyler.
+     *
+     * Paketleme, LZO sıkıştırıcısını bir dış süreç olarak çalıştırmayı gerektirir. Paylaşımlı
+     * barındırmada exec/shell_exec çoğu zaman kapalıdır ve C derleyicisi bulunmaz; o durumda
+     * paketleme sunucuda hiç yapılamaz ve yerelde yapılıp sonuç yüklenmelidir. Bunu önceden
+     * bilmek, 2-3 GB'lık bir client'ı boşuna yüklemekten kurtarır.
+     *
+     * @return array{ok: bool, reason: string, exec: bool, binary: string}
+     */
+    public static function packagingStatus(): array
+    {
+        $disabled = array_map('trim', explode(',', (string) ini_get('disable_functions')));
+        $execOk = function_exists('shell_exec') && !in_array('shell_exec', $disabled, true);
+
+        if (!$execOk) {
+            return [
+                'ok' => false,
+                'exec' => false,
+                'binary' => '',
+                'reason' => 'Bu sunucuda shell_exec kapalı, bu yüzden LZO sıkıştırması çalıştırılamıyor. '
+                    . 'Paketlemeyi kendi bilgisayarınızda yapıp sonucu yayın klasörüne yükleyin.',
+            ];
+        }
+
+        try {
+            $bin = self::getBinPath();
+        } catch (\Throwable $e) {
+            return ['ok' => false, 'exec' => true, 'binary' => '', 'reason' => $e->getMessage()];
+        }
+
+        if (!is_file($bin)) {
+            return [
+                'ok' => false,
+                'exec' => true,
+                'binary' => $bin,
+                'reason' => 'LZO sıkıştırıcı bulunamadı ve bu sunucuda derlenemedi (C derleyicisi yok olabilir).',
+            ];
+        }
+
+        return ['ok' => true, 'exec' => true, 'binary' => $bin, 'reason' => ''];
+    }
+
+    public static function publicDirStatus(): array
+    {
+        $configured = '';
+        try {
+            $configured = rtrim(str_replace('\\', '/', trim((string) Settings::get('autopack_public_dir'))), '/');
+        } catch (\Throwable) {
+        }
+
+        $effective = self::publicDir();
+
+        if ($configured === '') {
+            return [
+                'configured' => '',
+                'effective' => $effective,
+                'ok' => true,
+                'reason' => '',
+            ];
+        }
+
+        $ok = is_dir($configured) && is_writable($configured);
+        $reason = '';
+        if (!is_dir($configured)) {
+            $reason = 'Klasör sunucuda yok ve oluşturulamadı. Alan adını (alt alan adını) oluşturduğunuzdan ve yolun doğru olduğundan emin olun.';
+        } elseif (!is_writable($configured)) {
+            $reason = 'Klasör var ama panelin yazma izni yok.';
+        }
+
+        return [
+            'configured' => $configured,
+            'effective' => $effective,
+            'ok' => $ok,
+            'reason' => $reason,
+        ];
     }
 
     public static function publicDir(): string

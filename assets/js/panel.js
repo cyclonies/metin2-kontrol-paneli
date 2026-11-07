@@ -8363,10 +8363,35 @@ async loadCrashes() {
       if ($('#ap-set-client-path')) $('#ap-set-client-path').value = this.status.client_path || '';
       if ($('#ap-set-patch-url')) $('#ap-set-patch-url').value = this.status.patch_url || this.status.base_url || (window.location.origin + '/');
       if ($('#ap-set-run-path')) $('#ap-set-run-path').value = this.status.run_path || 'metin2client.bin';
-      // Varsayılan (storage içi) klasörü kutuya yazmayız: boş kutu "varsayılanı kullan" demek.
+      /*
+       * Kutuda AYARLANAN değer gösterilir, fiilen kullanılan değil. Klasör sunucuda yoksa
+       * panel varsayılana düşüyor; etkin değeri yazsaydık kullanıcı kaydının silindiğini
+       * sanırdı. Kullanılamıyorsa sebebi kutunun altında söylenir.
+       */
       if ($('#ap-set-public-dir')) {
-        const pd = this.status.public_dir || '';
-        $('#ap-set-public-dir').value = (pd && !pd.includes('storage/patch/public')) ? pd : '';
+        $('#ap-set-public-dir').value = this.status.public_dir_setting || '';
+        const warn = $('#ap-public-dir-warn');
+        if (warn) {
+          const bad = this.status.public_dir_setting && this.status.public_dir_ok === false;
+          warn.innerHTML = bad
+            ? `<div class="notice notice--warning">${icon('alert')}<div>
+                 <strong>Bu klasör şu an kullanılamıyor.</strong>
+                 <div class="muted sm">${esc(this.status.public_dir_reason || '')}</div>
+                 <div class="muted sm">Paketler şimdilik şuraya yazılıyor: <code>${esc(this.status.public_dir || '')}</code> — orası web'e kapalı, oyuncular erişemez.</div>
+               </div></div>`
+            : '';
+          hydrateIcons(warn);
+        }
+        const pack = $('#ap-packaging-warn');
+        if (pack) {
+          pack.innerHTML = this.status.packaging_ok === false
+            ? `<div class="notice notice--warning">${icon('alert')}<div>
+                 <strong>Bu sunucu paketleme yapamıyor.</strong>
+                 <div class="muted sm">${esc(this.status.packaging_reason || '')}</div>
+               </div></div>`
+            : '';
+          hydrateIcons(pack);
+        }
       }
     },
 
@@ -8380,6 +8405,9 @@ async loadCrashes() {
         try {
           const public_dir = ($('#ap-set-public-dir')?.value || '').trim();
           const res = await Api.post('autopack/settings', { client_path, patch_url, base_url: patch_url, run_path, public_dir });
+          if (res.settings?.public_dir_warning) {
+            toast(res.settings.public_dir_warning, { type: 'warning', title: 'Yayın klasörü', timeout: 15000 });
+          }
           if (res.ok) {
             toast(res.message || 'Ayarlar kaydedildi.', { type: 'success' });
             if (this.status) {

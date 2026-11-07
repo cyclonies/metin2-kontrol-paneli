@@ -1844,8 +1844,10 @@ $e = [Page::class, 'e'];
                   <input class="input mono" type="text" id="ap-set-public-dir" name="public_dir" placeholder="/var/www/vhosts/ornek.com/patcher.ornek.com" value="">
                   <button type="button" class="btn btn--secondary" id="ap-find-docroot"><i data-i="search"></i>Klasörü bul</button>
                 </div>
+                <div id="ap-public-dir-warn"></div>
                 <div id="ap-docroot-list"></div>
               </div>
+              <div id="ap-packaging-warn"></div>
               <div class="field" style="margin-bottom:14px;">
                 <label class="label" for="ap-set-run-path">Başlatılacak Oyun İkili Dosyası (Run Path)</label>
                 <div class="input-with-icon">

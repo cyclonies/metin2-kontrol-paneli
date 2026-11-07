@@ -2,6 +2,17 @@
 
 Sürüm notlarının tamamı `docs/releases/` altında ve GitHub Releases sayfasında tutulur.
 
+## [1.4.4] — Sessiz düşüşler görünür oldu
+
+- Yayın klasörü kaydediliyor ama kullanılamıyorsa panel sessizce varsayılana düşüyordu; arayüz
+  etkin değeri gösterdiği için kutu boşalıyordu. Artık ayarlanan değer gösteriliyor ve
+  kullanılamama sebebi (klasör yok / yazma izni yok) yazılıyor.
+- Sunucunun paketleme yapıp yapamayacağı (shell_exec, LZO ikilisi) baştan bildiriliyor.
+- Staging'de olmayan dosyalar "silinmiş" sayılıp oyuncunun client'ından kalkıyordu; yarım
+  staging ile yayınlama artık açıkça uyarılıyor.
+
+Ayrıntılar: [`docs/releases/v1.4.4.md`](docs/releases/v1.4.4.md)
+
 ## [1.4.3] — Yayın klasörü panelden seçiliyor
 
 `autopack_public_dir` ayarının arayüzde alanı yoktu; paketler web'e kapalı dizinde kalıyordu.
