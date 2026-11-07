@@ -439,6 +439,20 @@ $e = [Page::class, 'e'];
               <div class="card__head"><div><h2>3 · Çıkan dosyalar</h2><p class="muted sm">Sunucuya kurunca eskisi <code>.bak-tarih</code> olarak yedeklenir. Çalışan kanallar etkilenmez; yeni sürüm yeniden başlatınca devreye girer.</p></div></div>
               <div id="b-art"></div>
             </div>
+
+            <div class="card" id="b-rb-card" hidden>
+              <div class="card__head">
+                <div><h2>4 · Kurulumu geri al</h2><p class="muted sm">Yeni ikili sorun çıkardığında önceki sürüme dönün. Şu anki dosya da yedeklenir, yani geri alma da geri alınabilir.</p></div>
+                <div class="card__tools">
+                  <select class="input input--sm select" id="b-rb-kind" aria-label="Servis türü">
+                    <option value="game">game servisleri</option>
+                    <option value="db">db servisleri</option>
+                  </select>
+                  <button class="btn btn--secondary btn--sm" id="b-rb-refresh" type="button"><i data-i="history"></i>Yedekleri listele</button>
+                </div>
+              </div>
+              <div id="b-rb"></div>
+            </div>
           </div>
         </div>
       </section>
@@ -640,6 +654,8 @@ $e = [Page::class, 'e'];
             </table>
           </div>
         </div>
+
+        <div class="card" id="bk-offsite"></div>
       </section>
 
       <!-- ============ QUESTS ============ -->
@@ -1407,6 +1423,7 @@ $e = [Page::class, 'e'];
           <button type="button" class="btn btn--ghost btn--sm is-active" data-autopack-tab="staging"><i data-i="files"></i>Staging Dosyaları & Değişiklikler (Diff)</button>
           <button type="button" class="btn btn--ghost btn--sm" data-autopack-tab="history"><i data-i="history"></i>Sürüm Geçmişi & Rollback</button>
           <button type="button" class="btn btn--ghost btn--sm" data-autopack-tab="news"><i data-i="layout"></i>Patcher Duyuru & Haberler (index.html)</button>
+          <button type="button" class="btn btn--ghost btn--sm" data-autopack-tab="live"><i data-i="activity"></i>Test & Canlı İzleme</button>
           <button type="button" class="btn btn--ghost btn--sm" data-autopack-tab="settings"><i data-i="settings"></i>Patcher Yapılandırması</button>
         </div>
 
@@ -1759,6 +1776,36 @@ $e = [Page::class, 'e'];
         </div>
 
         <!-- Tab 4: Patcher Yapılandırması -->
+        <!-- Tab: Test kanalı & canlı izleme -->
+        <div id="autopack-view-live" class="autopack-tab-pane" hidden>
+          <div class="card" style="margin-bottom:16px;">
+            <div class="card__head">
+              <div><h2>Onay bekleyen sürümü test et</h2>
+                <p class="muted sm">Canlıya almadan önce kendin dene. Oyuncuların gördüğü <code>metin2torrent.config.xml</code> dosyasına dokunulmaz; test launcher'ını aşağıdaki adrese yönlendirirsin.</p></div>
+              <div class="card__tools">
+                <button type="button" class="btn btn--secondary btn--sm" id="ap-test-refresh"><i data-i="refresh-cw"></i>Durumu yenile</button>
+              </div>
+            </div>
+            <div id="ap-test-body"></div>
+          </div>
+
+          <div class="card">
+            <div class="card__head">
+              <div><h2>Launcher telemetrisi</h2>
+                <p class="muted sm">Güncelleme gerçekten iniyor mu? Patcher erişim kaydından okunur; oyuncu tarafında hiçbir değişiklik gerekmez.</p></div>
+              <div class="card__tools">
+                <select class="input input--sm select" id="ap-telem-hours" aria-label="Zaman aralığı">
+                  <option value="1">son 1 saat</option>
+                  <option value="24" selected>son 24 saat</option>
+                  <option value="168">son 7 gün</option>
+                </select>
+                <button type="button" class="btn btn--secondary btn--sm" id="ap-telem-refresh"><i data-i="activity"></i>Yenile</button>
+              </div>
+            </div>
+            <div id="ap-telem-body"></div>
+          </div>
+        </div>
+
         <div id="autopack-view-settings" class="autopack-tab-pane" hidden>
           <div class="card" style="max-width:860px;margin-bottom:16px;padding:16px;">
             <div class="card-head-modern" style="padding-bottom:12px;margin-bottom:14px;">
@@ -3168,6 +3215,7 @@ $e = [Page::class, 'e'];
           <option value="cp949">Korece (CP949)</option>
           <option value="iso-8859-9">ISO-8859-9</option>
         </select>
+        <button type="button" class="btn btn--secondary btn--sm" id="ed-history" title="Bu dosyanın önceki sürümleri"><i data-i="history"></i><span class="hide-sm">Geçmiş</span></button>
         <button class="btn btn--secondary btn--sm" id="ed-close">Kapat</button>
         <button class="btn btn--primary btn--sm" id="ed-save" data-perm="files.write"><i data-i="save"></i>Kaydet<kbd class="hide-sm">Ctrl S</kbd></button>
       </div>
@@ -3180,6 +3228,21 @@ $e = [Page::class, 'e'];
       </div>
     </div>
     <div class="editor__foot"><span id="ed-lang"></span><span id="ed-tab-info"></span><span id="ed-pos"></span><span id="ed-enc"></span><span id="ed-eol"></span><span id="ed-size"></span></div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="fh-modal" hidden>
+  <div class="modal modal--output" role="dialog" aria-modal="true" aria-labelledby="fh-title">
+    <div class="modal__body">
+      <h3 class="modal__title" id="fh-title">Dosya geçmişi</h3>
+      <p class="modal__text" id="fh-sub">Panelden yapılan her kaydetmede dosyanın eski hâli saklanır.</p>
+      <div id="fh-list"></div>
+      <pre class="output" id="fh-preview" hidden></pre>
+    </div>
+    <div class="modal__foot">
+      <span class="grow"></span>
+      <button class="btn btn--secondary" id="fh-close">Kapat</button>
+    </div>
   </div>
 </div>
 

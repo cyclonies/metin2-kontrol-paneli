@@ -455,6 +455,41 @@ final class Api
                 Audit::log('files.write', $u, $r['path']);
                 return $r;
             }],
+            /*
+             * Yapılandırma dosyalarının sürüm geçmişi: panelden yapılan her kaydetmede eski
+             * içerik saklanır, buradan görülüp geri yüklenebilir.
+             */
+            'GET files/history' => ['perm' => 'files.read', 'fn' => function (array $u) use ($q) {
+                $ssh = Ssh::connect();
+                $files = new Files($ssh, $u);
+                $path = $files->guard($q()->str('path', 1, 4096, 'Yol'), false);
+                $files->guardViewer($path);
+                return ['path' => $path, 'versions' => FileHistory::versions($ssh->server, $path)];
+            }],
+            'GET files/history/content' => ['perm' => 'files.read', 'fn' => function (array $u) use ($q) {
+                $i = $q();
+                $ssh = Ssh::connect();
+                $files = new Files($ssh, $u);
+                $path = $files->guard($i->str('path', 1, 4096, 'Yol'), false);
+                $files->guardViewer($path);
+                return [
+                    'path' => $path,
+                    'content' => FileHistory::content($ssh->server, $path, $i->str('id', 1, 64, 'Sürüm')),
+                ];
+            }],
+            'POST files/history/restore' => ['perm' => 'files.write', 'fn' => function (array $u) use ($in) {
+                $i = $in();
+                $ssh = Ssh::connect(null, null, $u);
+                $files = new Files($ssh, $u);
+                $path = $files->guard($i->str('path', 1, 4096, 'Yol'), false);
+                $files->guardViewer($path);
+                $id = $i->str('id', 1, 64, 'Sürüm');
+                $content = FileHistory::content($ssh->server, $path, $id);
+                // Bayt bayt geri yazılır: satır sonu ve kodlama dönüştürülmez.
+                $r = $files->restoreBytes($path, $content, $u);
+                Audit::log('files.history_restore', $u, $path, ['version' => $id]);
+                return $r + ['restored_version' => $id];
+            }],
             'POST files/create' => ['perm' => 'files.write', 'fn' => function (array $u) use ($in) {
                 $i = $in();
                 $path = rtrim($i->str('dir', 1, 4096, 'Klasör'), '/') . '/' . $i->str('name', 1, 255, 'Dosya adı');
@@ -584,6 +619,19 @@ final class Api
             'GET build/targets' => ['perm' => 'build', 'fn' => function () use ($q) {
                 $i = $q();
                 return Build::targets(Ssh::connect(), $i->enum('kind', ['game', 'db'], 'Tür'), $i->has('artifact') ? $i->str('artifact', 2, 250, 'Dosya') : null);
+            }],
+            // Kurulum yedeklerini listeler ve bir kurulumu geri alır.
+            'GET build/deploy-backups' => ['perm' => 'build', 'fn' => function () use ($q) {
+                return Build::deployBackups(Ssh::connect(), $q()->enum('kind', ['game', 'db'], 'Tür'));
+            }],
+            'POST build/rollback' => ['perm' => 'build', 'fn' => function (array $u) use ($in) {
+                $i = $in();
+                return Build::rollback(
+                    Ssh::connect(null, null, $u),
+                    $i->str('backup', 2, 250, 'Yedek dosyası'),
+                    $i->enum('kind', ['game', 'db'], 'Tür'),
+                    $u
+                );
             }],
             'POST build/deploy' => ['perm' => 'build', 'fn' => function (array $u) use ($in) {
                 $i = $in();
@@ -899,6 +947,23 @@ final class Api
                     throw new ApiError($e->getMessage(), 400);
                 }
             }],
+            /*
+             * Onay bekleyen sürümü canlıya almadan test etme: ayrı bir launcher yapılandırması
+             * yazılır, oyuncuların gördüğü config'e dokunulmaz.
+             */
+            'GET autopack/test-config' => ['perm' => 'settings.manage', 'fn' => fn() => AutoPack::testConfigStatus()],
+            'POST autopack/test-config' => ['perm' => 'settings.manage', 'fn' => function () use ($in) {
+                try {
+                    return AutoPack::writeTestConfig($in()->str('version', 1, 32, 'Sürüm'));
+                } catch (\RuntimeException $e) {
+                    throw new ApiError($e->getMessage(), 400);
+                }
+            }],
+            'POST autopack/test-config/remove' => ['perm' => 'settings.manage', 'fn' => fn() => AutoPack::removeTestConfig()],
+            // Launcher telemetrisi: güncelleme gerçekten iniyor mu?
+            'GET autopack/telemetry' => ['perm' => 'settings.manage', 'fn' => function () use ($q) {
+                return AutoPack::telemetry($q()->int('hours', 1, 720, 'Saat', 24));
+            }],
             'POST autopack/rollback' => ['perm' => 'settings.manage', 'fn' => function (array $u) use ($in) {
                 $ver = $in()->str('version', 1, 32, 'Sürüm');
                 try {
@@ -1209,6 +1274,13 @@ final class Api
             }],
             'POST ops/backups/restore' => ['perm' => 'settings.manage', 'fn' => fn(array $u) => Operations::backupRestore(Ssh::connect(null, null, $u), $in()->str('path', 1, 500, 'Yedek yolu'), $u, $in()->bool('confirm'))],
             'POST ops/backups/test-restore' => ['perm' => 'settings.manage', 'fn' => fn(array $u) => Operations::backupTestRestore(Ssh::connect(null, null, $u), $in()->str('path', 1, 500, 'Yedek yolu'), $u)],
+            /*
+             * Yedeği oyun sunucusundan panel sunucusuna indirir: aynı makinede duran yedek,
+             * disk ölünce yedek değildir.
+             */
+            'POST ops/backups/pull' => ['perm' => 'settings.manage', 'fn' => fn(array $u) => Operations::backupPull(Ssh::connect(null, null, $u), $in()->str('path', 1, 500, 'Yedek yolu'), $u)],
+            'GET ops/backups/offsite' => ['perm' => 'settings.manage', 'fn' => fn() => Operations::offsiteList()],
+            'POST ops/backups/offsite/delete' => ['perm' => 'settings.manage', 'fn' => fn(array $u) => Operations::offsiteDelete($in()->str('name', 1, 200, 'Dosya adı'), $u)],
             'POST ops/backups/verify-sha256' => ['perm' => 'settings.manage', 'fn' => fn(array $u) => Operations::backupVerifySha256(Ssh::connect(null, null, $u), $in()->str('path', 1, 500, 'Yedek yolu'))],
             'POST ops/diff' => ['perm' => 'files.read', 'fn' => fn(array $u) => Operations::fileDiff(Ssh::connect(), $in()->str('file1', 1, 500, 'Dosya 1'), $in()->optStr('file2', 0, 500), $u)],
             'GET ops/perf' => ['perm' => 'dashboard', 'fn' => fn() => Operations::performanceStats(Ssh::connect())],

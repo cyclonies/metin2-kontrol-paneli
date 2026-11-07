@@ -18,6 +18,13 @@ final class AutoPack
     public const STATE_FILE = 'patch/state.json';
     public const JOB_FILE = 'patch/publish-job.json';
 
+    /** ZIP açarken kabul edilen azami dosya sayısı ve toplam açılmış boyut (zip bomb koruması). */
+    public const ZIP_MAX_ENTRIES = 200000;
+    public const ZIP_MAX_TOTAL_BYTES = 21474836480; // 20 GB
+
+    /** Onay bekleyen sürümü test etmek için kullanılan ayrı launcher yapılandırması. */
+    public const TEST_CONFIG_FILE = 'metin2torrent.config.test.xml';
+
     /** Yarım kalmış sürüm klasörünü işaretleyen dosya adı. */
     public const INCOMPLETE_MARKER = '.publish-incomplete';
 
@@ -301,6 +308,12 @@ final class AutoPack
 
         $stagingDir = Config::storage(self::STAGING_DIR);
         $extracted = 0;
+        $writtenTotal = 0;
+
+        if ($zip->numFiles > self::ZIP_MAX_ENTRIES) {
+            $zip->close();
+            throw new RuntimeException('ZIP arşivi çok fazla dosya içeriyor (en fazla ' . self::ZIP_MAX_ENTRIES . ').');
+        }
 
         // Ortak üst klasör tespiti (kullanıcı örneğin "Client" veya "Anka2" klasörünü tümden ziplediyse
         // "Client/pack/..." yerine doğrudan "pack/..." olarak kök staging'e açalım)
@@ -350,12 +363,35 @@ final class AutoPack
                 }
                 continue;
             }
+            $stat = $zip->statIndex($i);
+            $entrySize = is_array($stat) ? (int) ($stat['size'] ?? 0) : 0;
+            $writtenTotal += $entrySize;
+            if ($writtenTotal > self::ZIP_MAX_TOTAL_BYTES) {
+                $zip->close();
+                throw new RuntimeException(
+                    'ZIP içeriği izin verilen toplam boyutu aşıyor (' . self::formatBytes(self::ZIP_MAX_TOTAL_BYTES) . ').'
+                );
+            }
+
             $stream = $zip->getStream($origName);
             if ($stream) {
                 $targetFile = $stagingDir . '/' . $name;
                 @mkdir(dirname($targetFile), 0755, true);
-                file_put_contents($targetFile, stream_get_contents($stream));
+                /*
+                 * Akışla kopyalanır: client paketleri tek başına yüzlerce megabayt olabiliyor,
+                 * stream_get_contents() bunu tamamen belleğe alıp isteği öldürüyordu.
+                 */
+                $out = @fopen($targetFile, 'wb');
+                if ($out === false) {
+                    fclose($stream);
+                    throw new RuntimeException("Dosya yazılamadı: {$name}");
+                }
+                $copied = stream_copy_to_stream($stream, $out);
                 fclose($stream);
+                fclose($out);
+                if ($copied === false) {
+                    throw new RuntimeException("Dosya diske yazılamadı: {$name}");
+                }
                 $extracted++;
             }
         }
@@ -790,6 +826,14 @@ final class AutoPack
         @unlink($verDir . '/' . self::INCOMPLETE_MARKER);
         self::clearJob();
 
+        // Onay bekleyen sürüm hemen test edilebilir olsun: ayrı test yapılandırması yazılır.
+        $testCfg = null;
+        try {
+            $testCfg = self::writeTestConfig($targetVersion);
+        } catch (\Throwable) {
+            // Test yapılandırması yazılamazsa yayın yine geçerlidir.
+        }
+
         $state['pending_version'] = $targetVersion;
         $state['last_published_at'] = time();
         $state['history'] = array_slice(array_merge([$snapshot], $state['history'] ?? []), 0, 50);
@@ -816,6 +860,7 @@ final class AutoPack
             'finished' => true,
             'running' => false,
             'percent' => 100,
+            'test_url' => $testCfg['url'] ?? '',
             'done_files' => count($crclistLines),
             'done_bytes' => $totalRealBytes,
             'total_bytes' => $totalRealBytes,
@@ -980,7 +1025,12 @@ final class AutoPack
     {
         self::initDirectories();
         $targetVersion = trim($targetVersion);
-        if ($targetVersion === '' || !preg_match('/^[0-9A-Za-z._-]{1,32}$/', $targetVersion)) {
+        /*
+         * GÜVENLİK: eski desen ('[0-9A-Za-z._-]') yalnızca eğik çizgiyi engelliyordu, ama '..'
+         * ve '.' bu desene uyuyordu. activate('..') çağrısı yayın klasörünün bir üstüne
+         * çıkabiliyordu. Artık sürüm, publish()'in ürettiği biçimin dışına çıkamaz.
+         */
+        if ($targetVersion === '' || !preg_match('/^[0-9]+(\.[0-9]+){1,3}$/', $targetVersion)) {
             throw new RuntimeException("Geçersiz sürüm numarası: {$targetVersion}");
         }
 
@@ -1712,6 +1762,9 @@ XML;
         }
         if ($publicDir !== null) {
             $cleanDir = rtrim(str_replace('\\', '/', trim($publicDir)), '/');
+            if ($cleanDir !== '') {
+                self::assertSafePublicDir($cleanDir);
+            }
             try {
                 Settings::set('autopack_public_dir', $cleanDir);
             } catch (\Throwable) {
@@ -1783,6 +1836,244 @@ XML;
      * yazılır. Panel ile patcher aynı sunucuda olduğunda bu ayarı patcher'ın web köküne
      * vermek, yayınlanan dosyaların ayrıca taşınması ihtiyacını tamamen ortadan kaldırır.
      */
+    /**
+     * Launcher telemetrisi: patcher erişim kaydından güncellemenin gerçekten indiğini okur.
+     *
+     * İstemcide hiçbir değişiklik gerektirmez; web sunucusunun erişim kaydı zaten her isteği
+     * yazıyor. Canlıya aldıktan sonra "kaç kişi hangi sürümü çekti, indirmeler tamamlandı mı"
+     * sorusunun cevabı buradan gelir. Erişim kaydı yolu ayarlanmamışsa olağan Plesk/nginx
+     * konumları denenir.
+     *
+     * @return array<string,mixed>
+     */
+    public static function telemetry(int $hours = 24, int $maxBytes = 20971520, ?string $logPath = null): array
+    {
+        $log = $logPath !== null && $logPath !== '' && is_file($logPath) && is_readable($logPath)
+            ? $logPath
+            : self::accessLogPath();
+        if ($log === '') {
+            return [
+                'ok' => true,
+                'available' => false,
+                'reason' => 'Patcher erişim kaydı bulunamadı. AutoPack ayarlarından erişim kaydı '
+                    . 'dosyasının yolunu girin (ör. /var/www/vhosts/ornek.com/logs/patcher/access_log).',
+                'log' => '',
+            ];
+        }
+
+        $since = time() - max(1, $hours) * 3600;
+        $lines = self::tailFile($log, $maxBytes);
+
+        $versions = [];
+        $configHits = 0;
+        $configIps = [];
+        $partial = 0;
+        $errors = 0;
+        $bytes = 0;
+        $firstSeen = 0;
+        $lastSeen = 0;
+
+        foreach ($lines as $line) {
+            // Birleşik günlük biçimi: IP - - [tarih] "GET /yol HTTP/1.1" durum bayt ...
+            if (!preg_match('#^(\S+) \S+ \S+ \[([^\]]+)\] "(?:GET|HEAD) ([^" ]+)[^"]*" (\d{3}) (\d+|-)#', $line, $m)) {
+                continue;
+            }
+
+            $ts = strtotime(str_replace(':', ' ', substr($m[2], 0, 11)) . substr($m[2], 11));
+            if ($ts === false) {
+                $ts = strtotime($m[2]);
+            }
+            if ($ts === false || $ts < $since) {
+                continue;
+            }
+
+            $ip = $m[1];
+            $path = urldecode($m[3]);
+            $status = (int) $m[4];
+            $sent = $m[5] === '-' ? 0 : (int) $m[5];
+
+            $firstSeen = $firstSeen === 0 ? $ts : min($firstSeen, $ts);
+            $lastSeen = max($lastSeen, $ts);
+            $bytes += $sent;
+
+            if ($status >= 400) {
+                $errors++;
+            } elseif ($status === 206) {
+                $partial++;
+            }
+
+            if (str_contains($path, 'metin2torrent.config')) {
+                $configHits++;
+                $configIps[$ip] = true;
+                continue;
+            }
+
+            // /<sürüm>/crclist veya /<sürüm>/<dosya>.lz
+            if (preg_match('#/([0-9]+(?:\.[0-9]+){1,3})/(crclist|.+\.lz)$#', $path, $v)) {
+                $ver = $v[1];
+                $versions[$ver] ??= ['version' => $ver, 'crclist_hits' => 0, 'file_hits' => 0, 'bytes' => 0, 'ips' => [], 'errors' => 0];
+                if ($v[2] === 'crclist') {
+                    $versions[$ver]['crclist_hits']++;
+                } else {
+                    $versions[$ver]['file_hits']++;
+                }
+                $versions[$ver]['bytes'] += $sent;
+                $versions[$ver]['ips'][$ip] = true;
+                if ($status >= 400) {
+                    $versions[$ver]['errors']++;
+                }
+            }
+        }
+
+        $out = [];
+        foreach ($versions as $v) {
+            $out[] = [
+                'version' => $v['version'],
+                'clients' => count($v['ips']),
+                'crclist_hits' => $v['crclist_hits'],
+                'file_hits' => $v['file_hits'],
+                'errors' => $v['errors'],
+                'bytes' => $v['bytes'],
+                'size_fmt' => self::formatBytes($v['bytes']),
+            ];
+        }
+        usort($out, static fn($a, $b) => $b['clients'] <=> $a['clients']);
+
+        $state = self::getState();
+
+        return [
+            'ok' => true,
+            'available' => true,
+            'log' => $log,
+            'hours' => $hours,
+            'active_version' => (string) ($state['active_version'] ?? ''),
+            'pending_version' => (string) ($state['pending_version'] ?? ''),
+            'launcher_opens' => $configHits,
+            'launcher_clients' => count($configIps),
+            'partial_responses' => $partial,
+            'errors' => $errors,
+            'bytes' => $bytes,
+            'size_fmt' => self::formatBytes($bytes),
+            'first_seen' => $firstSeen,
+            'last_seen' => $lastSeen,
+            'versions' => $out,
+            'truncated' => count($lines) > 0 && filesize($log) > $maxBytes,
+        ];
+    }
+
+    /**
+     * Patcher erişim kaydının yolunu bulur: ayar varsa onu, yoksa olağan konumları dener.
+     */
+    public static function accessLogPath(): string
+    {
+        try {
+            $configured = trim((string) Settings::get('autopack_access_log'));
+        } catch (\Throwable) {
+            $configured = '';
+        }
+
+        if ($configured !== '') {
+            return is_file($configured) && is_readable($configured) ? $configured : '';
+        }
+
+        // Yayın klasörü .../<alan adı> ise Plesk günlükleri .../logs/<alan adı>/ altındadır.
+        $publicDir = self::publicDir();
+        $domain = basename($publicDir);
+        $subscription = dirname($publicDir);
+        $candidates = [
+            $subscription . '/logs/' . $domain . '/access_log',
+            $subscription . '/logs/' . $domain . '/proxy_access_log',
+            $subscription . '/logs/access_log',
+            '/var/log/nginx/' . $domain . '.access.log',
+            '/var/log/apache2/' . $domain . '-access.log',
+        ];
+        foreach ($candidates as $c) {
+            if (is_file($c) && is_readable($c)) {
+                return $c;
+            }
+        }
+
+        return '';
+    }
+
+    /**
+     * Dosyanın son $maxBytes baytını satır satır okur.
+     *
+     * Erişim kayıtları yüzlerce megabayt olabilir; tamamını belleğe almak panelin isteğini
+     * öldürür. Sondan okunur ve ilk (yarım kalmış olabilecek) satır atılır.
+     *
+     * @return array<int,string>
+     */
+    private static function tailFile(string $path, int $maxBytes): array
+    {
+        $size = @filesize($path);
+        if ($size === false || $size === 0) {
+            return [];
+        }
+
+        $fh = @fopen($path, 'rb');
+        if ($fh === false) {
+            return [];
+        }
+
+        if ($size > $maxBytes) {
+            fseek($fh, -$maxBytes, SEEK_END);
+            fgets($fh); // yarım satırı at
+        }
+
+        $lines = [];
+        while (($line = fgets($fh)) !== false) {
+            $lines[] = rtrim($line, "\r\n");
+        }
+        fclose($fh);
+
+        return $lines;
+    }
+
+    /**
+     * Yayın klasörünün güvenli bir yer olduğunu doğrular.
+     *
+     * Bu klasöre index.html yazılır, sürüm klasörleri açılır ve iptal durumunda silinir.
+     * Yanlış bir yol (panelin kendi kök dizini, /etc, / gibi) girildiğinde panel kendi
+     * dosyalarının üstüne yazabilir. Bu yüzden yol baştan reddedilir.
+     */
+    public static function assertSafePublicDir(string $dir): void
+    {
+        $dir = rtrim(str_replace('\\', '/', trim($dir)), '/');
+
+        if ($dir === '' || !preg_match('#^(/|[A-Za-z]:/)#', $dir)) {
+            throw new RuntimeException('Yayın klasörü tam yol olmalıdır (ör. /var/www/vhosts/ornek.com/patcher.ornek.com).');
+        }
+        if (str_contains($dir, '..') || preg_match('/[\x00-\x1F]/', $dir)) {
+            throw new RuntimeException('Yayın klasörü geçersiz karakter içeriyor.');
+        }
+
+        $forbidden = ['/', '/etc', '/root', '/usr', '/var', '/var/www', '/var/www/vhosts', '/bin', '/sbin', '/boot', '/dev', '/proc', '/sys', '/home', '/tmp'];
+        if (in_array($dir, $forbidden, true)) {
+            throw new RuntimeException("Yayın klasörü olarak sistem dizini kullanılamaz: {$dir}");
+        }
+
+        // Panelin kendi dosyalarının bulunduğu ağaç: üstüne yazmak paneli bozar.
+        $appRoot = rtrim(str_replace('\\', '/', dirname(__DIR__, 2)), '/');
+        if ($dir === $appRoot || str_starts_with($appRoot . '/', $dir . '/')) {
+            throw new RuntimeException(
+                'Yayın klasörü panelin kurulu olduğu dizin veya onu kapsayan bir dizin olamaz. '
+                . 'Patcher için ayrı bir alan adı klasörü kullanın.'
+            );
+        }
+
+        // storage/ içindeki varsayılan yayın klasörü dışında, panel storage'ına yazmak yasak:
+        // orada yedekler, loglar ve oturum dosyaları duruyor; web'e açılması paneli ifşa eder.
+        $storageRoot = rtrim(str_replace('\\', '/', Config::storage('')), '/');
+        $defaultPublic = rtrim(str_replace('\\', '/', Config::storage(self::PUBLIC_DIR)), '/');
+        if ($dir !== $defaultPublic && ($dir === $storageRoot || str_starts_with($dir . '/', $storageRoot . '/'))) {
+            throw new RuntimeException(
+                'Yayın klasörü panelin storage dizini içinde olamaz (yedekler ve loglar orada). '
+                . 'Patcher için web sunucusunda ayrı bir klasör kullanın.'
+            );
+        }
+    }
+
     public static function publicDir(): string
     {
         try {
@@ -1811,9 +2102,9 @@ XML;
      *
      * @return array{mode: string, path: string}
      */
-    public static function writeConfigXml(string $publicDir, string $baseUrl, string $version): array
+    public static function writeConfigXml(string $publicDir, string $baseUrl, string $version, string $fileName = 'metin2torrent.config.xml'): array
     {
-        $path = $publicDir . '/metin2torrent.config.xml';
+        $path = $publicDir . '/' . $fileName;
         $existing = is_file($path) ? (string) file_get_contents($path) : '';
 
         if ($existing !== '' && stripos($existing, '<foreground_patch') !== false) {
@@ -1839,8 +2130,89 @@ XML;
             }
         }
 
+        /*
+         * Test config'i üretilirken canlı config varsa onun ayarları temel alınır: aksi hâlde
+         * test launcher'ı canlıdan farklı ayarlarla çalışır ve test anlamını yitirir.
+         */
+        $live = $publicDir . '/metin2torrent.config.xml';
+        if ($fileName !== 'metin2torrent.config.xml' && is_file($live)) {
+            $base = (string) file_get_contents($live);
+            if ($base !== '' && stripos($base, '<foreground_patch') !== false) {
+                file_put_contents($path, $base);
+                return self::writeConfigXml($publicDir, $baseUrl, $version, $fileName);
+            }
+        }
+
         file_put_contents($path, self::generateConfigXml($baseUrl, $version));
         return ['mode' => 'generated', 'path' => $path];
+    }
+
+    /**
+     * Onay bekleyen sürüm için ayrı bir launcher yapılandırması yazar.
+     *
+     * Oyuncuların gördüğü metin2torrent.config.xml'e dokunulmaz. Test launcher'ını
+     * metin2torrent.config.test.xml adresine yönlendirip yeni sürümü indirir, oyuna girer ve
+     * kontrol edersin; bu sırada oyuncular eski sürümde kalır. Canlıya almak hâlâ ayrı bir adım.
+     */
+    public static function writeTestConfig(string $version): array
+    {
+        $publicDir = self::publicDir();
+        $verDir = $publicDir . '/' . $version;
+        if (!is_file($verDir . '/crclist')) {
+            throw new RuntimeException("Test yapılandırması yazılamadı: {$version}/crclist bulunamadı.");
+        }
+
+        /*
+         * Test yapılandırması her seferinde canlı config'ten yeniden türetilir. Eski test
+         * dosyasını koruyup üstüne yazmak, canlıda sonradan değişen launcher ayarlarının
+         * teste yansımamasına yol açardı; o zaman test gerçek durumu temsil etmez.
+         */
+        if (is_file($publicDir . '/metin2torrent.config.xml')) {
+            @unlink($publicDir . '/' . self::TEST_CONFIG_FILE);
+        }
+
+        $res = self::writeConfigXml($publicDir, self::getBaseUrl(), $version, self::TEST_CONFIG_FILE);
+
+        return [
+            'ok' => true,
+            'version' => $version,
+            'mode' => $res['mode'],
+            'path' => $res['path'],
+            'url' => rtrim(self::getBaseUrl(), '/') . '/' . self::TEST_CONFIG_FILE,
+        ];
+    }
+
+    /**
+     * Test yapılandırmasını kaldırır (test bittiğinde).
+     */
+    public static function removeTestConfig(): array
+    {
+        $path = self::publicDir() . '/' . self::TEST_CONFIG_FILE;
+        $existed = is_file($path);
+        if ($existed) {
+            @unlink($path);
+        }
+        return ['ok' => true, 'removed' => $existed];
+    }
+
+    /**
+     * Test yapılandırmasının durumu: hangi sürümü gösteriyor?
+     */
+    public static function testConfigStatus(): array
+    {
+        $path = self::publicDir() . '/' . self::TEST_CONFIG_FILE;
+        if (!is_file($path)) {
+            return ['exists' => false, 'version' => '', 'url' => rtrim(self::getBaseUrl(), '/') . '/' . self::TEST_CONFIG_FILE];
+        }
+        $xml = (string) file_get_contents($path);
+        $version = preg_match('/\bcrcversion\s*=\s*"([^"]*)"/i', $xml, $m) ? $m[1] : '';
+
+        return [
+            'exists' => true,
+            'version' => $version,
+            'url' => rtrim(self::getBaseUrl(), '/') . '/' . self::TEST_CONFIG_FILE,
+            'mtime' => (int) @filemtime($path),
+        ];
     }
 
     public static function getBaseUrl(): string

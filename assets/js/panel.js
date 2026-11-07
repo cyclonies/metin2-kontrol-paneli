@@ -2059,6 +2059,76 @@ Status.acting = true;
         }
       });
     },
+    /* ---------- sürüm geçmişi ---------- */
+
+    /**
+     * Dosyanın saklanan önceki sürümlerini listeler.
+     * Denetim günlüğü yalnızca "değiştirildi" diyor; burada neyin neye döndüğü görülür.
+     */
+    async history(btn) {
+      if (!this.file) return;
+      const path = this.file.path;
+      const list = $('#fh-list');
+      const preview = $('#fh-preview');
+      const run = async () => {
+        try {
+          const r = await Api.get('files/history', { path });
+          this.versions = r.versions || [];
+          $('#fh-sub').textContent = path;
+          if (preview) { preview.hidden = true; preview.textContent = ''; }
+          if (!this.versions.length) {
+            list.innerHTML = `<div class="log__empty">Bu dosyanın saklanmış bir önceki sürümü yok. `
+              + `Panelden ilk kez kaydettiğinizde eski hâli buraya düşer.</div>`;
+          } else {
+            list.innerHTML = this.versions.map((v, i) => `<div class="b-art">
+                <span class="b-art__icon">${icon(v.event === 'restore' ? 'rotate-ccw' : 'history')}</span>
+                <div class="b-art__main"><strong>${esc(timeAgo(v.at))}</strong>
+                  <small class="muted">${esc(v.by)} · ${fmtBytes(v.size)}${v.event === 'restore' ? ' · geri alma öncesi' : ''}</small></div>
+                <div class="b-art__acts">
+                  <button class="btn btn--ghost btn--sm" data-fh-view="${i}">${icon('eye')}Göster</button>
+                  <button class="btn btn--secondary btn--sm" data-fh-restore="${i}"${can('files.write') ? '' : ' disabled title="Yetkiniz yok"'}>${icon('rotate-ccw')}Bu sürüme dön</button>
+                </div>
+              </div>`).join('');
+          }
+          hydrateIcons($('#fh-modal'));
+          openOverlay($('#fh-modal'));
+        } catch (e) { fail(e); }
+      };
+      btn ? await withLoading(btn, run) : await run();
+    },
+
+    async viewVersion(i) {
+      const v = this.versions?.[i];
+      if (!v || !this.file) return;
+      try {
+        const r = await Api.get('files/history/content', { path: this.file.path, id: v.id });
+        const preview = $('#fh-preview');
+        preview.textContent = r.content;
+        preview.hidden = false;
+        preview.scrollTop = 0;
+      } catch (e) { fail(e); }
+    },
+
+    async restoreVersion(i) {
+      const v = this.versions?.[i];
+      if (!v || !this.file) return;
+      const ok = await dialog({
+        title: 'Bu sürüme dönülsün mü?', confirmText: 'Geri yükle', tone: 'warning', iconName: 'rotate-ccw',
+        message: `<code class="code-block">${esc(this.file.path)}</code>`
+          + `<strong>${esc(timeAgo(v.at))}</strong> hâline (${fmtBytes(v.size)}, ${esc(v.by)}) dönülecek. `
+          + 'Dosya bayt bayt eski hâline yazılır; satır sonu ve karakter kodlaması değişmez. '
+          + 'Şu anki içerik de geçmişe eklenir, yani bu işlem de geri alınabilir.'
+          + '<div class="notice notice--warning"><div>Bir yapılandırma dosyasıysa değişikliğin etkili olması için ilgili servisi yeniden başlatmanız gerekir.</div></div>',
+      });
+      if (!ok) return;
+      try {
+        await Api.post('files/history/restore', { path: this.file.path, id: v.id });
+        closeOverlay($('#fh-modal'));
+        toast('Dosya önceki sürümüne döndürüldü.', { type: 'success', title: 'Geri yüklendi' });
+        await this.open(this.file.path, {}, this.file.encoding);
+      } catch (e) { fail(e); }
+    },
+
     async close() {
       if (edText.value !== this.orig) {
         const ok = await dialog({ title: 'Kaydedilmemiş değişiklikler', message: 'Yaptığınız değişiklikler kaybolacak. Yine de kapatılsın mı?', confirmText: 'Kaydetmeden kapat', tone: 'danger', iconName: 'alert' });
@@ -2067,6 +2137,14 @@ Status.acting = true;
       closeOverlay(editor);
     },
   };
+  if ($('#ed-history')) $('#ed-history').addEventListener('click', e => Editor.history(e.currentTarget));
+  if ($('#fh-close')) $('#fh-close').addEventListener('click', () => closeOverlay($('#fh-modal')));
+  if ($('#fh-list')) $('#fh-list').addEventListener('click', e => {
+    const view = e.target.closest('[data-fh-view]');
+    if (view) { Editor.viewVersion(Number(view.dataset.fhView)); return; }
+    const rb = e.target.closest('[data-fh-restore]');
+    if (rb && !rb.disabled) Editor.restoreVersion(Number(rb.dataset.fhRestore));
+  });
   edText.addEventListener('input', () => Editor.update());
   edText.addEventListener('scroll', () => {
     edGutter.scrollTop = edText.scrollTop;
@@ -4325,9 +4403,80 @@ Status.acting = true;
           toastAction(`${lines}\nmd5 doğrulandı · izin 777 · yedek alındı. Yeni sürüm yeniden başlatınca devreye girer.`, { type: 'success', title: 'Yeni sürüm kuruldu', timeout: 15000, action: can('server.control') ? 'Şimdi yeniden başlat' : undefined, onAction: () => serverAction('restart') });
         }
         if (r.errors.length) toast(r.errors.join('\n'), { type: 'danger', title: 'Bazı hedefler kurulamadı', timeout: 12000 });
+        this.loadRollback();
+      } catch (e) { fail(e); }
+    },
+
+    /* ---------- kurulumu geri alma ---------- */
+
+    /**
+     * Kurulumda bırakılan .bak-<tarih> yedeklerini listeler.
+     * Yeni core çöktüğünde elle SSH'a girmek yerine buradan tek adımda dönülür.
+     */
+    async loadRollback(btn) {
+      const card = $('#b-rb-card');
+      if (!card) return;
+      const kind = $('#b-rb-kind')?.value || 'game';
+      const body = $('#b-rb');
+      const run = async () => {
+        try {
+          const r = await Api.get('build/deploy-backups', { kind });
+          this.backups = r.backups || [];
+          card.hidden = false;
+          if (!this.backups.length) {
+            body.innerHTML = `<div class="log__empty">${esc(kind)} servisleri için kurulum yedeği yok. `
+              + `Bir kurulum yaptığınızda eski ikili burada görünür.</div>`;
+            hydrateIcons(card);
+            return;
+          }
+          body.innerHTML = this.backups.map((b, i) => `<div class="b-art">
+              <span class="b-art__icon">${icon('history')}</span>
+              <div class="b-art__main"><strong class="mono">${esc(b.path.split('/').pop())}</strong>
+                <small class="muted mono">${esc(b.target)}</small>
+                <small class="muted">${fmtBytes(b.size)} · ${timeAgo(b.mtime)} · ${esc((b.services || []).join(', '))}`
+                + `${b.is_current ? ' · <b>şu an kurulu olan</b>' : ''}</small></div>
+              <div class="b-art__acts">
+                <button class="btn btn--secondary btn--sm" data-b-rollback="${i}"`
+                + `${can('server.control') && !b.is_current ? '' : ' disabled title="' + (b.is_current ? 'Bu dosya şu an kurulu' : 'Yetkiniz yok') + '"'}>`
+                + `${icon('rotate-ccw')}Bu sürüme dön</button>
+              </div>
+            </div>`).join('');
+          hydrateIcons(card);
+        } catch (e) { fail(e); }
+      };
+      btn ? await withLoading(btn, run) : await run();
+    },
+
+    async rollback(i) {
+      const b = this.backups?.[i];
+      if (!b) return;
+      const kind = $('#b-rb-kind')?.value || 'game';
+      const ok = await dialog({
+        title: 'Önceki ikiliye dönülsün mü?', confirmText: 'Geri al', tone: 'warning', iconName: 'rotate-ccw',
+        message: `<code class="code-block">${esc(b.path)}</code>`
+          + `Şu dosyanın üstüne yazılacak:<ul class="mini-list"><li><code>${esc(b.target)}</code>`
+          + `<br><small class="muted">${esc((b.services || []).join(', '))}</small></li></ul>`
+          + 'Şu anki dosya da <code>.bak-tarih</code> olarak yedeklenir, yani bu işlem de geri alınabilir. '
+          + 'md5 doğrulanır. Çalışan servisler <strong>yeniden başlatılana kadar</strong> eski kopyayı kullanmaya devam eder.',
+      });
+      if (!ok) return;
+      try {
+        const r = await Api.post('build/rollback', { backup: b.path, kind });
+        toastAction(r.message, {
+          type: 'success', title: 'Geri alındı', timeout: 15000,
+          action: can('server.control') ? 'Şimdi yeniden başlat' : undefined,
+          onAction: () => serverAction('restart'),
+        });
+        this.loadRollback();
       } catch (e) { fail(e); }
     },
   };
+  if ($('#b-rb-refresh')) $('#b-rb-refresh').addEventListener('click', e => Build.loadRollback(e.currentTarget));
+  if ($('#b-rb-kind')) $('#b-rb-kind').addEventListener('change', () => Build.loadRollback());
+  if ($('#b-rb')) $('#b-rb').addEventListener('click', e => {
+    const btn = e.target.closest('[data-b-rollback]');
+    if (btn && !btn.disabled) Build.rollback(Number(btn.dataset.bRollback));
+  });
   $('#b-rescan').addEventListener('click', e => withLoading(e.currentTarget, () => Build.loadSources(true)));
   $('#b-root-select').addEventListener('change', () => Build.selectSource());
   $('#b-root').addEventListener('change', () => Build.analyze());
@@ -5143,6 +5292,8 @@ async loadCrashes() {
             <td class="ta-r nowrap">
               <div class="table-actions">
                 <a class="btn btn--secondary btn--sm" href="api/?r=files/download&path=${encodeURIComponent(b.path)}" download title="Bilgisayara İndir">${icon('download')}<span>İndir</span></a>
+                <button class="btn btn--secondary btn--sm" data-pull-bak="${esc(b.path)}" title="Panel sunucusuna kopyala (oyun sunucusu dışına)">${icon('upload-cloud')}<span>Panele Kopyala</span></button>
+                <button class="btn btn--ghost btn--sm" data-test-bak="${esc(b.path)}" title="Üretime dokunmadan geri yükleme denemesi">${icon('shield-check')}<span>Test Et</span></button>
                 <button class="btn btn--primary-soft btn--sm" data-restore-bak="${esc(b.path)}" title="Geri Yükle">${icon('refresh')}<span>Geri Yükle</span></button>
                 <button class="btn btn--danger-soft btn--sm" data-del-bak="${esc(b.path)}" title="Sil">${icon('trash')}<span>Sil</span></button>
               </div>
@@ -5152,6 +5303,9 @@ async loadCrashes() {
 
         $$('[data-restore-bak]', body).forEach(btn => btn.addEventListener('click', () => this.restoreBackup(btn.dataset.restoreBak)));
         $$('[data-del-bak]', body).forEach(btn => btn.addEventListener('click', () => this.deleteBackup(btn.dataset.delBak)));
+        $$('[data-pull-bak]', body).forEach(btn => btn.addEventListener('click', () => this.pullBackup(btn.dataset.pullBak, btn)));
+        $$('[data-test-bak]', body).forEach(btn => btn.addEventListener('click', () => this.testBackup(btn.dataset.testBak, btn)));
+        this.loadOffsite();
       } catch (e) {
         body.innerHTML = `<tr><td colspan="6" class="text-danger ta-c">${esc(e.message)}</td></tr>`;
       }
@@ -5202,8 +5356,95 @@ async loadCrashes() {
       if (!ok) return;
       toast('Geri yükleme yapılıyor, lütfen bekleyin…', { type: 'info' });
       try {
-        await Api.post('ops/backups/restore', { path });
-        toast('Geri yükleme tamamlandı!', { type: 'success' });
+        // Onay sunucuya da bildirilmek zorunda: aksi hâlde istek 422 ile geri döner.
+        const r = await Api.post('ops/backups/restore', { path, confirm: true });
+        if (r.success) {
+          toast('Geri yükleme tamamlandı.', { type: 'success' });
+        } else {
+          // Sunucu işlemi yapmış ama komut hata döndürmüş olabilir: bunu başarı gibi göstermeyiz.
+          showOutput('Geri yükleme başarısız', r.output || 'Sunucu bir çıktı döndürmedi.', {});
+          toast('Geri yükleme başarısız oldu. Çıktıya bakın.', { type: 'danger', timeout: 12000 });
+        }
+      } catch (e) { fail(e); }
+    },
+
+    /* ---------- oyun sunucusu dışına kopya ---------- */
+
+    /**
+     * Yedeği panel sunucusuna indirir. Aynı makinede duran yedek, disk ölünce yedek değildir.
+     */
+    async pullBackup(path, btn) {
+      await withLoading(btn, async () => {
+        try {
+          const r = await Api.post('ops/backups/pull', { path });
+          toast(r.message + (r.pruned?.length ? `\nEski ${r.pruned.length} kopya silindi.` : ''), {
+            type: 'success', title: 'Panel sunucusuna kopyalandı', timeout: 12000,
+          });
+          this.loadOffsite();
+        } catch (e) { fail(e); }
+      });
+    },
+
+    /**
+     * Yedeğin gerçekten açılabildiğini üretime dokunmadan dener.
+     */
+    async testBackup(path, btn) {
+      await withLoading(btn, async () => {
+        try {
+          const r = await Api.post('ops/backups/test-restore', { path });
+          const d = r.details || {};
+          const parts = [];
+          if (d.sha256) parts.push(`SHA-256: ${d.sha256.valid ? 'doğrulandı' : 'UYUŞMUYOR'}`);
+          if (d.is_sql) parts.push(`${d.tables_count || 0} tablo yüklendi (izole test veritabanı)`);
+          else if (d.archive) parts.push(`arşiv listesi: ${d.archive.valid ? 'okunabilir' : 'BOZUK'}`);
+          toast(parts.join(' · ') || 'Test tamamlandı.', {
+            type: (d.sha256 && d.sha256.valid === false) || (d.archive && d.archive.valid === false) ? 'danger' : 'success',
+            title: 'Yedek testi', timeout: 14000,
+          });
+        } catch (e) { fail(e); }
+      });
+    },
+
+    /**
+     * Panel sunucusunda tutulan kopyaları listeler.
+     */
+    async loadOffsite() {
+      const box = $('#bk-offsite');
+      if (!box) return;
+      try {
+        const r = await Api.get('ops/backups/offsite');
+        const items = r.items || [];
+        box.innerHTML = `
+          <div class="card__head"><div><h2>Panel sunucusundaki kopyalar</h2>
+            <p class="muted sm">Oyun sunucusu dışındaki kopyalar. En yeni ${r.keep} tanesi tutulur; eskiler otomatik silinir.
+            Toplam: <strong>${esc(r.total_size_fmt)}</strong></p></div></div>
+          ${items.length ? items.map(it => `<div class="b-art">
+              <span class="b-art__icon">${icon('archive')}</span>
+              <div class="b-art__main"><strong class="mono">${esc(it.name)}</strong>
+                <small class="muted mono">${esc(it.source || '')}</small>
+                <small class="muted">${esc(it.size_fmt)} · ${timeAgo(it.mtime)}${it.sha256 ? ' · SHA-256 doğrulandı' : ''}${it.by ? ' · ' + esc(it.by) : ''}</small></div>
+              <div class="b-art__acts">
+                <button class="btn btn--danger-soft btn--sm" data-offsite-del="${esc(it.name)}">${icon('trash')}Sil</button>
+              </div>
+            </div>`).join('')
+            : `<div class="log__empty">Panel sunucusunda kopya yok. Bir yedeğin yanındaki “Panele Kopyala” ile buraya çekebilirsin.</div>`}`;
+        hydrateIcons(box);
+        $$('[data-offsite-del]', box).forEach(b => b.addEventListener('click', () => this.deleteOffsite(b.dataset.offsiteDel)));
+      } catch (e) {
+        box.innerHTML = `<div class="log__empty">${esc(e.message)}</div>`;
+      }
+    },
+
+    async deleteOffsite(name) {
+      const ok = await dialog({
+        title: 'Kopya silinsin mi?', confirmText: 'Sil', tone: 'danger', iconName: 'trash',
+        message: `<code class="code-block">${esc(name)}</code>Panel sunucusundaki bu kopya silinecek. Oyun sunucusundaki yedek dosyasına dokunulmaz.`,
+      });
+      if (!ok) return;
+      try {
+        await Api.post('ops/backups/offsite/delete', { name });
+        toast('Kopya silindi.', { type: 'success' });
+        this.loadOffsite();
       } catch (e) { fail(e); }
     },
 
@@ -6895,6 +7136,7 @@ async loadCrashes() {
           if (tab === 'history') this.renderHistory();
           if (tab === 'news') this.loadNews();
           if (tab === 'settings') this.renderSettings();
+          if (tab === 'live') { this.loadTestConfig(); this.loadTelemetry(); }
         });
       });
 
@@ -6920,6 +7162,16 @@ async loadCrashes() {
       $('#autopack-file-zip')?.addEventListener('change', e => this.uploadZip(e));
       $('#autopack-btn-publish')?.addEventListener('click', () => this.openPublishModal());
       $('#autopack-btn-activate')?.addEventListener('click', () => this.activatePending());
+      $('#ap-test-refresh')?.addEventListener('click', e => this.loadTestConfig(e.currentTarget));
+      $('#ap-telem-refresh')?.addEventListener('click', e => this.loadTelemetry(e.currentTarget));
+      $('#ap-telem-hours')?.addEventListener('change', () => this.loadTelemetry());
+      $('#ap-test-body')?.addEventListener('click', e => {
+        const cp = e.target.closest('[data-ap-copy]');
+        if (cp) { copyText(cp.dataset.apCopy, 'Test adresi panoya kopyalandı'); return; }
+        const mk = e.target.closest('[data-ap-test-make]');
+        if (mk) { this.makeTestConfig(mk.dataset.apTestMake); return; }
+        if (e.target.closest('[data-ap-test-remove]')) this.removeTestConfig();
+      });
       $('#autopack-publish-close')?.addEventListener('click', () => $('#autopack-publish-modal')?.close());
       $('#autopack-publish-cancel')?.addEventListener('click', () => $('#autopack-publish-modal')?.close());
       $('#autopack-publish-confirm')?.addEventListener('click', () => this.executePublish());
@@ -7395,6 +7647,107 @@ async loadCrashes() {
       }
     },
 
+    /* ---------- test kanalı & telemetri ---------- */
+
+    /**
+     * Test launcher'ının hangi sürümü gördüğünü gösterir.
+     * Oyuncuların config'i bu işlemlerden etkilenmez.
+     */
+    async loadTestConfig(btn) {
+      const body = $('#ap-test-body');
+      if (!body) return;
+      const run = async () => {
+        try {
+          const st = await Api.get('autopack/test-config');
+          const pending = this.status?.pending_version || '';
+          const active = this.status?.active_version || '';
+          body.innerHTML = `
+            ${st.exists ? `<div class="notice notice--ok">${icon('check-circle')}<div>
+                <strong>Test yapılandırması açık — v${esc(st.version)}</strong>
+                <div class="muted sm">Test launcher'ın bu sürümü görüyor. Oyuncular${active ? ' v' + esc(active) : 'ki sürüm'}de kalmaya devam ediyor.</div>
+              </div></div>` : `<div class="notice">${icon('info')}<div>
+                <strong>Test yapılandırması yok.</strong>
+                <div class="muted sm">Onay bekleyen bir sürüm varsa aşağıdan test yapılandırması oluşturup canlıya almadan deneyebilirsin.</div>
+              </div></div>`}
+            <div class="setting-row">
+              <div><strong>Test launcher adresi</strong>
+                <p class="muted sm">Test launcher'ının (ya da patcher exe'sinin) yapılandırma adresi olarak bunu kullan:</p>
+                <code class="code-block">${esc(st.url || '')}</code></div>
+              <div class="b-actions">
+                <button type="button" class="btn btn--secondary btn--sm" data-ap-copy="${esc(st.url || '')}">${icon('copy')}Kopyala</button>
+              </div>
+            </div>
+            <div class="b-actions" style="margin-top:12px;">
+              ${pending ? `<button type="button" class="btn btn--primary btn--sm" data-ap-test-make="${esc(pending)}">${icon('play-circle')}v${esc(pending)} için test yapılandırması oluştur</button>` : ''}
+              ${active ? `<button type="button" class="btn btn--secondary btn--sm" data-ap-test-make="${esc(active)}">${icon('rotate-ccw')}Testi canlı sürüme (v${esc(active)}) çevir</button>` : ''}
+              ${st.exists ? `<button type="button" class="btn btn--ghost btn--sm" data-ap-test-remove>${icon('trash')}Test yapılandırmasını kaldır</button>` : ''}
+            </div>
+            ${!pending && !active ? `<p class="muted sm" style="margin-top:8px;">Henüz paketlenmiş bir sürüm yok.</p>` : ''}`;
+          hydrateIcons(body);
+        } catch (e) { fail(e); }
+      };
+      btn ? await withLoading(btn, run) : await run();
+    },
+
+    async makeTestConfig(version) {
+      try {
+        const r = await Api.post('autopack/test-config', { version });
+        toast(`Test yapılandırması v${r.version} sürümünü gösteriyor. Oyuncuların config'i değişmedi.`, { type: 'success', timeout: 9000 });
+        this.loadTestConfig();
+      } catch (e) { fail(e); }
+    },
+
+    async removeTestConfig() {
+      try {
+        await Api.post('autopack/test-config/remove', {});
+        toast('Test yapılandırması kaldırıldı.', { type: 'success' });
+        this.loadTestConfig();
+      } catch (e) { fail(e); }
+    },
+
+    /**
+     * Patcher erişim kaydından: kaç oyuncu hangi sürümü çekti, indirmeler tamamlandı mı.
+     */
+    async loadTelemetry(btn) {
+      const body = $('#ap-telem-body');
+      if (!body) return;
+      const hours = Number($('#ap-telem-hours')?.value || 24);
+      const run = async () => {
+        try {
+          const t = await Api.get('autopack/telemetry', { hours });
+          if (!t.available) {
+            body.innerHTML = `<div class="notice notice--warning">${icon('alert')}<div>
+              <strong>Erişim kaydı okunamadı.</strong>
+              <div class="muted sm">${esc(t.reason || '')}</div></div></div>`;
+            hydrateIcons(body);
+            return;
+          }
+          const rows = (t.versions || []).map(v => `<tr>
+              <td><strong class="mono">v${esc(v.version)}</strong>${v.version === t.active_version ? ' <span class="badge badge--success">canlı</span>' : ''}${v.version === t.pending_version ? ' <span class="badge badge--warning">onay bekliyor</span>' : ''}</td>
+              <td><strong>${v.clients}</strong></td>
+              <td>${v.crclist_hits}</td>
+              <td>${v.file_hits}</td>
+              <td>${v.errors ? `<span class="text-warn">${v.errors}</span>` : '0'}</td>
+              <td class="mono sm">${fmtBytes(v.bytes)}</td>
+            </tr>`).join('');
+          body.innerHTML = `
+            <div class="stat-row" style="display:flex;gap:16px;flex-wrap:wrap;margin-bottom:12px;">
+              <div><div class="label">Launcher açılışı</div><strong>${t.launcher_clients}</strong> <span class="muted sm">ayrı istemci / ${t.launcher_opens} istek</span></div>
+              <div><div class="label">Toplam trafik</div><strong>${esc(t.size_fmt)}</strong></div>
+              <div><div class="label">Yarıda kalan yanıt</div><strong>${t.partial_responses}</strong></div>
+              <div><div class="label">Hata</div><strong${t.errors ? ' class="text-warn"' : ''}>${t.errors}</strong></div>
+            </div>
+            ${rows ? `<table class="table"><thead><tr><th>Sürüm</th><th>İstemci</th><th>crclist</th><th>Dosya</th><th>Hata</th><th>Trafik</th></tr></thead><tbody>${rows}</tbody></table>`
+              : `<div class="log__empty">Bu aralıkta patcher isteği yok.</div>`}
+            ${t.errors ? `<div class="notice notice--warning" style="margin-top:12px;">${icon('alert')}<div><strong>${t.errors} istek hata aldı.</strong>
+              <div class="muted sm">Genelde eksik dosya (404) demektir: crclist'te olup yayın klasörüne çıkmamış bir dosya olabilir. Yayını yeniden çalıştırmak bunu düzeltir.</div></div></div>` : ''}
+            <p class="muted sm" style="margin-top:10px;">Kaynak: <code>${esc(t.log)}</code>${t.truncated ? ' · yalnızca kaydın sonu okundu' : ''}</p>`;
+          hydrateIcons(body);
+        } catch (e) { fail(e); }
+      };
+      btn ? await withLoading(btn, run) : await run();
+    },
+
     renderHistory() {
       const tbody = $('#autopack-history-tbody');
       if (!tbody) return;
@@ -7424,7 +7777,7 @@ async loadCrashes() {
           </tr>
         `;
       }).join('');
-      renderIcons(tbody);
+      hydrateIcons(tbody);
     },
 
     async rollback(version) {
@@ -7902,7 +8255,7 @@ async loadCrashes() {
         this.updateLivePreview();
       });
       container.appendChild(div);
-      renderIcons(div);
+      hydrateIcons(div);
       if (triggerUpdate) {
         this.updateLivePreview();
       }
@@ -8385,6 +8738,9 @@ async loadCrashes() {
             </td>
           </tr>
         `).join('');
+        // Bu dugmeler hicbir yere bagli degildi: tiklamak hicbir sey yapmiyordu.
+        $$('[data-restore-bak]', tbody).forEach(btn =>
+          btn.addEventListener('click', () => Backups.restoreBackup(btn.dataset.restoreBak)));
       } catch {
         tbody.innerHTML = '<tr><td colspan="4" class="muted ta-c">Yedekler yüklenemedi.</td></tr>';
       }

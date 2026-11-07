@@ -2,6 +2,34 @@
 
 Sürüm notlarının tamamı `docs/releases/` altında ve GitHub Releases sayfasında tutulur.
 
+## [1.4.0] — Güvenlik denetimi, geri alma yolları ve canlı izleme
+
+**Güvenlik denetimi** (komut enjeksiyonu, yol gezinmesi, yetki haritası, CSRF/oturum, yükleme,
+SSRF, XSS). Kapatılan açıklar:
+- `AutoPack::activate()` sürüm deseni `..` ve `.` kabul ediyordu → yol gezinmesi.
+- `autopack_public_dir` hiç doğrulanmıyordu → panelin kendi dosyalarının üstüne yazma riski.
+- ZIP açma her girdiyi belleğe alıyordu → büyük client zip'i isteği öldürüyordu; dosya sayısı
+  ve toplam boyut sınırı eklendi.
+
+Düzeltilen hatalar:
+- Panelden yedek geri yükleme hiç çalışmıyordu (arayüz `confirm` göndermiyordu, 422).
+  Başarısız geri yükleme artık "tamamlandı" diye bildirilmiyor.
+- `renderIcons` diye bir fonksiyon yoktu; 2 yerde çağrılıp `ReferenceError` atıyordu → `hydrateIcons`.
+- Güvenlik sayfasındaki yedek widget'ının "Geri Yükle" düğmeleri hiçbir yere bağlı değildi.
+
+Yeni özellikler:
+- **Kurulumu geri al:** `.bak-<tarih>` yedekleri listelenir, tek adımda dönülür, md5 doğrulanır,
+  geri alma da geri alınabilir.
+- **Yapılandırma sürüm geçmişi:** panelden kaydedilen her dosyanın eski hâli saklanır; düzenleyicide
+  Geçmiş düğmesi, önizleme ve bayt bayt geri yükleme (CRLF ve kodlama korunur).
+- **Bekleyen sürümü test etme:** `metin2torrent.config.test.xml` ile canlıya almadan dene; oyuncular
+  eski sürümde kalır.
+- **Launcher telemetrisi:** patcher erişim kaydından sürüm başına istemci, hata ve trafik.
+- **Yedeği panele kopyala:** yedek ayrı makineye SFTP ile iner, boyut ve SHA-256 doğrulanır,
+  en yeni 10 kopya tutulur. Yanında izole test geri yükleme düğmesi.
+
+Ayrıntılar: [`docs/releases/v1.4.0.md`](docs/releases/v1.4.0.md)
+
 ## [1.3.0] — Gigabayt ölçeğinde yayın
 
 Client paketleri orijinal haliyle dağıtılıyor (`root.epk` 700 MB ise 700 MB olarak). Yayın

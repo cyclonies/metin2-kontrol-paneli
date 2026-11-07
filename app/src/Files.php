@@ -251,6 +251,38 @@ final class Files
     /**
      * @param int|null $expectedMtime when given and the file changed meanwhile → 409, nothing written
      */
+    /**
+     * Saklanan bir sürümü bayt bayt geri yazar.
+     *
+     * write() yolundan geçmez: orada satır sonu ve karakter kodlaması dönüştürülür, bu da
+     * Windows'ta yazılmış (CRLF) ya da UTF-8 olmayan bir conf dosyasını sessizce bozardı.
+     * Geri yükleme, dosyayı eskiden neyse tam olarak o hâle döndürmek zorundadır.
+     *
+     * @return array{path: string, size: int, mtime: int}
+     */
+    public function restoreBytes(string $path, string $data, array $actor = []): array
+    {
+        $sftp = $this->ssh->c;
+        $path = $this->guard($path, false);
+        $this->guardViewer($path);
+
+        // Şu anki hâli de sakla: geri alma da geri alınabilir olsun.
+        try {
+            $before = $sftp->get($path);
+            if (is_string($before)) {
+                FileHistory::snapshot($this->ssh->server, $path, $before, $actor ?: ($this->user ?? []), 'restore');
+            }
+        } catch (\Throwable) {
+        }
+
+        if (!$this->ssh->putAtomic($path, $data)) {
+            throw new ApiError('Dosya yazılamadı (izin yok olabilir).', 403, 'write_failed');
+        }
+
+        $stat = $sftp->stat($path);
+        return ['path' => $path, 'size' => strlen($data), 'mtime' => (int) ($stat['mtime'] ?? time())];
+    }
+
     public function write(string $path, string $content, string $encoding, string $eol, bool $bom, ?int $expectedMtime, bool $create = false): array
     {
         $sftp = $this->ssh->c;
@@ -266,6 +298,22 @@ final class Files
                 throw new ApiError('Dosya siz düzenlerken başka biri tarafından değiştirilmiş. Kaydetmek değişikliklerin üzerine yazar.', 409, 'modified', ['mtime' => (int) $stat['mtime']]);
             }
         }
+        /*
+         * Değişiklik yazılmadan önce dosyanın o anki hâli saklanır. Böylece bir ayarı yanlış
+         * değiştirdiğinde eski sürüme dönebiliyorsun; denetim günlüğü yalnızca "değiştirildi"
+         * diyor, neyin neye döndüğünü söylemiyor.
+         */
+        if (!$create) {
+            try {
+                $before = $sftp->get($path);
+                if (is_string($before)) {
+                    FileHistory::snapshot($this->ssh->server, $path, $before, $this->user ?? [], 'write');
+                }
+            } catch (\Throwable) {
+                // Geçmiş en iyi çaba ile tutulur: alınamazsa kaydetmeyi engellemez.
+            }
+        }
+
         $text = str_replace("\r\n", "\n", $content);
         if ($eol === 'crlf') {
             $text = str_replace("\n", "\r\n", $text);

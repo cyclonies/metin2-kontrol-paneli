@@ -1280,6 +1280,221 @@ final class Operations
         ];
     }
 
+    /** Panel sunucusunda yedeklerin tutulduğu klasör (oyun sunucusundan bağımsız). */
+    public const OFFSITE_DIR = 'backups-offsite';
+
+    /** Panel tarafında tutulan azami yedek sayısı ve toplam boyut. */
+    public const OFFSITE_KEEP = 10;
+    public const OFFSITE_MAX_BYTES = 53687091200; // 50 GB
+
+    /**
+     * Bir yedeği oyun sunucusundan panel sunucusuna indirir.
+     *
+     * Aynı makinede duran yedek, yedek değildir: disk ölürse ikisi birlikte gider. Panel ayrı
+     * bir makinede (Plesk web sunucusu) çalıştığı için yedeği oraya çekmek gerçek bir kopya
+     * sağlar ve yeni bir kimlik bilgisi gerektirmez; var olan SSH bağlantısı kullanılır.
+     *
+     * İndirme sonrası SHA-256 karşılaştırılır: yarım inen bir dosya sessizce "yedek" sayılmaz.
+     */
+    public static function backupPull(Ssh $ssh, string $path, array $actor): array
+    {
+        $real = self::verifyBackupPath($ssh, $path);
+        $name = basename($real);
+
+        $sizeRes = $ssh->run('stat -f %z ' . Ssh::q($real) . ' 2>/dev/null || stat -c %s ' . Ssh::q($real) . ' 2>/dev/null || echo 0', 10);
+        $remoteSize = (int) trim($sizeRes['out']);
+        if ($remoteSize <= 0) {
+            throw new ApiError('Yedek dosyası okunamadı veya boş.', 409, 'backup_unreadable');
+        }
+
+        $dir = Config::storage(self::OFFSITE_DIR);
+        if (!is_dir($dir)) {
+            @mkdir($dir, 0700, true);
+        }
+
+        $free = @disk_free_space($dir);
+        if ($free !== false && $free < $remoteSize * 1.05) {
+            throw new ApiError(sprintf(
+                'Panel sunucusunda yeterli alan yok: %s gerekiyor, %s boş.',
+                self::formatBytesLocal($remoteSize),
+                self::formatBytesLocal((int) $free)
+            ), 409, 'disk_space_insufficient');
+        }
+
+        // Uzak taraftaki özeti önce al: indirme sonrası karşılaştırılacak.
+        $hashRes = $ssh->run('sha256 -q ' . Ssh::q($real) . ' 2>/dev/null || sha256sum ' . Ssh::q($real) . ' 2>/dev/null | awk "{print \$1}"', 600);
+        $remoteHash = strtolower(trim($hashRes['out']));
+        if (!preg_match('/^[a-f0-9]{64}$/', $remoteHash)) {
+            $remoteHash = '';
+        }
+
+        $target = $dir . '/' . date('Ymd-His') . '_' . preg_replace('/[^A-Za-z0-9._-]/', '_', $name);
+        $tmp = $target . '.part';
+
+        @ignore_user_abort(true);
+        @set_time_limit(0);
+
+        // SFTP doğrudan dosyaya yazar: içerik belleğe alınmaz, gigabaytlık yedekler de iner.
+        $ok = $ssh->c instanceof \phpseclib3\Net\SFTP ? $ssh->c->get($real, $tmp) : false;
+        if ($ok === false || !is_file($tmp)) {
+            @unlink($tmp);
+            throw new ApiError('Yedek indirilemedi (SFTP).', 502, 'backup_pull_failed');
+        }
+
+        $localSize = (int) filesize($tmp);
+        if ($localSize !== $remoteSize) {
+            @unlink($tmp);
+            throw new ApiError(sprintf(
+                'İndirme yarım kaldı: %d bayt beklenirken %d bayt indi.',
+                $remoteSize,
+                $localSize
+            ), 502, 'backup_pull_truncated');
+        }
+
+        if ($remoteHash !== '') {
+            $localHash = strtolower((string) hash_file('sha256', $tmp));
+            if ($localHash !== $remoteHash) {
+                @unlink($tmp);
+                throw new ApiError('İndirilen yedeğin SHA-256 özeti sunucudakiyle uyuşmuyor; kopya bozuk.', 502, 'backup_pull_mismatch');
+            }
+        }
+
+        @rename($tmp, $target);
+        @chmod($target, 0600);
+        @file_put_contents($target . '.meta.json', json_encode([
+            'source' => $real,
+            'server' => (string) ($ssh->server['host'] ?? ''),
+            'size' => $localSize,
+            'sha256' => $remoteHash,
+            'pulled_at' => time(),
+            'by' => (string) ($actor['username'] ?? 'sistem'),
+        ], JSON_UNESCAPED_SLASHES));
+
+        $pruned = self::offsitePrune();
+
+        Audit::log('backup.pull', $actor, $real, [
+            'local' => basename($target),
+            'size' => $localSize,
+            'sha256_verified' => $remoteHash !== '',
+            'pruned' => $pruned,
+        ]);
+
+        return [
+            'ok' => true,
+            'source' => $real,
+            'local' => basename($target),
+            'size' => $localSize,
+            'size_fmt' => self::formatBytesLocal($localSize),
+            'sha256_verified' => $remoteHash !== '',
+            'pruned' => $pruned,
+            'message' => $remoteHash !== ''
+                ? "Yedek panel sunucusuna kopyalandı ve SHA-256 ile doğrulandı ({$name})."
+                : "Yedek panel sunucusuna kopyalandı ({$name}). Sunucuda SHA-256 hesaplanamadı, boyut doğrulandı.",
+        ];
+    }
+
+    /**
+     * Panel sunucusundaki yedek kopyalarını listeler.
+     */
+    public static function offsiteList(): array
+    {
+        $dir = Config::storage(self::OFFSITE_DIR);
+        $items = [];
+        $total = 0;
+
+        foreach (glob($dir . '/*') ?: [] as $f) {
+            if (!is_file($f) || str_ends_with($f, '.meta.json') || str_ends_with($f, '.part')) {
+                continue;
+            }
+            $meta = is_file($f . '.meta.json')
+                ? json_decode((string) file_get_contents($f . '.meta.json'), true)
+                : null;
+            $size = (int) filesize($f);
+            $total += $size;
+            $items[] = [
+                'name' => basename($f),
+                'size' => $size,
+                'size_fmt' => self::formatBytesLocal($size),
+                'mtime' => (int) filemtime($f),
+                'source' => is_array($meta) ? (string) ($meta['source'] ?? '') : '',
+                'server' => is_array($meta) ? (string) ($meta['server'] ?? '') : '',
+                'sha256' => is_array($meta) ? (string) ($meta['sha256'] ?? '') : '',
+                'by' => is_array($meta) ? (string) ($meta['by'] ?? '') : '',
+            ];
+        }
+
+        usort($items, static fn($a, $b) => $b['mtime'] <=> $a['mtime']);
+
+        return [
+            'items' => $items,
+            'total_bytes' => $total,
+            'total_size_fmt' => self::formatBytesLocal($total),
+            'dir' => $dir,
+            'keep' => self::OFFSITE_KEEP,
+        ];
+    }
+
+    /**
+     * Panel sunucusundaki bir yedek kopyasını siler.
+     */
+    public static function offsiteDelete(string $name, array $actor): array
+    {
+        if (!preg_match('/^[A-Za-z0-9._-]{1,200}$/', $name) || str_contains($name, '..')) {
+            throw ApiError::validation('name', 'Geçersiz dosya adı.');
+        }
+
+        $file = Config::storage(self::OFFSITE_DIR) . '/' . $name;
+        if (!is_file($file)) {
+            throw ApiError::notFound('Kopya bulunamadı.');
+        }
+
+        @unlink($file);
+        @unlink($file . '.meta.json');
+        Audit::log('backup.offsite_delete', $actor, $name);
+
+        return ['ok' => true, 'deleted' => $name];
+    }
+
+    /**
+     * Sayı ve boyut sınırını aşan eski kopyaları siler.
+     *
+     * @return array<int,string> silinen dosya adları
+     */
+    private static function offsitePrune(): array
+    {
+        $list = self::offsiteList();
+        $items = $list['items'];
+        $deleted = [];
+        $total = $list['total_bytes'];
+
+        foreach ($items as $i => $it) {
+            $overCount = $i >= self::OFFSITE_KEEP;
+            $overSize = $total > self::OFFSITE_MAX_BYTES && $i > 0;
+            if (!$overCount && !$overSize) {
+                continue;
+            }
+            $f = Config::storage(self::OFFSITE_DIR) . '/' . $it['name'];
+            @unlink($f);
+            @unlink($f . '.meta.json');
+            $total -= $it['size'];
+            $deleted[] = $it['name'];
+        }
+
+        return $deleted;
+    }
+
+    private static function formatBytesLocal(int $bytes): string
+    {
+        $units = ['B', 'KB', 'MB', 'GB', 'TB'];
+        $i = 0;
+        $v = (float) $bytes;
+        while ($v >= 1024 && $i < count($units) - 1) {
+            $v /= 1024;
+            $i++;
+        }
+        return round($v, $i === 0 ? 0 : 2) . ' ' . $units[$i];
+    }
+
     /**
      * İzole restore testi (Dry-run / Sandbox): Üretim ortamına dokunmadan izole geçici DB/tar testi yapar.
      */

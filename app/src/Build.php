@@ -921,6 +921,153 @@ SH;
     }
 
     /**
+     * Kurulumda bırakılan yedekleri (<hedef>.bak-<tarih>) listeler.
+     *
+     * deploy() her kurulumda eski ikiliyi yedekliyor ama geri dönüş yolu yoktu; yeni core
+     * çöktüğünde elle SSH'a girip dosya taşımak gerekiyordu. Buradan listelenir, rollback()
+     * ile tek adımda geri yüklenir.
+     *
+     * @return array{backups: array<int,array<string,mixed>>, targets: array<int,array<string,mixed>>}
+     */
+    public static function deployBackups(Ssh $ssh, string $kind): array
+    {
+        $found = self::targets($ssh, $kind);
+        if (!$found['targets']) {
+            return ['backups' => [], 'targets' => []];
+        }
+
+        $lines = [];
+        foreach ($found['targets'] as $t) {
+            $lines[] = 'scan ' . Ssh::q($t['real']);
+        }
+
+        $script = <<<SH
+sum() { md5 -q "\$1" 2>/dev/null || md5sum "\$1" 2>/dev/null | cut -d' ' -f1; }
+scan() {
+  real=\$1
+  for f in "\$real".bak-*; do
+    [ -f "\$f" ] || continue
+    echo "B|\$real|\$f|\$(stat -f '%z|%m' "\$f" 2>/dev/null || stat -c '%s|%Y' "\$f" 2>/dev/null)|\$(sum "\$f")"
+  done
+}
+
+SH;
+        $out = $ssh->run($script . implode("\n", $lines), 60)['out'];
+
+        $backups = [];
+        foreach (preg_split('/\R/', $out) ?: [] as $l) {
+            $x = explode('|', trim($l));
+            if (($x[0] ?? '') !== 'B' || count($x) < 6) {
+                continue;
+            }
+            $current = current(array_filter($found['targets'], static fn($t) => $t['real'] === $x[1])) ?: [];
+            $backups[] = [
+                'target' => $x[1],
+                'path' => $x[2],
+                'size' => (int) $x[3],
+                'mtime' => (int) $x[4],
+                'md5' => $x[5],
+                'services' => $current['services'] ?? [],
+                // Şu an kurulu olanla aynı mı: aynıysa geri almanın bir etkisi olmaz.
+                'is_current' => isset($current['md5']) && $current['md5'] === $x[5],
+            ];
+        }
+
+        usort($backups, static fn($a, $b) => $b['mtime'] <=> $a['mtime']);
+
+        return ['backups' => $backups, 'targets' => $found['targets']];
+    }
+
+    /**
+     * Bir yedek yolunu doğrular ve ait olduğu hedef dosyayı döner.
+     *
+     * GÜVENLİK: yol yalnızca "<hedef>.bak-<tarih>" biçiminde olabilir. Böylece geri alma ucu,
+     * sunucudaki herhangi bir dosyayı çalıştırılabilir hedeflerin üstüne kopyalamak için
+     * kullanılamaz. Hedefin gerçekten bu türdeki servislere ait olduğu rollback() içinde
+     * ayrıca denetlenir.
+     */
+    public static function backupTargetFor(string $backupPath): string
+    {
+        if (!preg_match(self::PATH_RE, $backupPath) || str_contains($backupPath, '..')) {
+            throw ApiError::validation('backup', 'Geçersiz dosya yolu.');
+        }
+        if (!preg_match('/^(.+)\.bak-(\d{8}-\d{6})$/', $backupPath, $m)) {
+            throw ApiError::validation('backup', 'Yalnızca kurulum yedekleri (.bak-<tarih>) geri yüklenebilir.');
+        }
+
+        return $m[1];
+    }
+
+    /**
+     * Bir kurulumu geri alır: seçilen .bak-<tarih> dosyası yeniden kurulur.
+     *
+     * Geri almanın kendisi de yedeklenir (geri alma da geri alınabilir), takas atomiktir ve
+     * sonuç md5 ile doğrulanır. Dönüşte hangi servislerin yeniden başlatılması gerektiği
+     * bildirilir: çalışan süreçler yeniden başlatılana kadar eski kopyayı kullanmaya devam eder.
+     */
+    public static function rollback(Ssh $ssh, string $backupPath, string $kind, array $actor): array
+    {
+        $target = self::backupTargetFor($backupPath);
+
+        $st = self::status($ssh, PHP_INT_MAX);
+        if (($st['state'] ?? '') === 'running') {
+            throw new ApiError('Şu anda bir iş çalışıyor; bitmesini bekleyin.', 409, 'build_busy');
+        }
+
+        $found = self::targets($ssh, $kind);
+        $known = current(array_filter($found['targets'], static fn($t) => $t['real'] === $target));
+        if (!$known) {
+            throw new ApiError('Bu yedek, bu türdeki servislerin çalıştırdığı bir dosyaya ait değil.', 409, 'rollback_unknown_target');
+        }
+
+        $safePerms = (bool) (Settings::get('deploy_safe_perms') ?? false);
+        $perm = $safePerms ? '755' : '777';
+        $b = Ssh::q($backupPath);
+        $r = Ssh::q($target);
+
+        $script = "sum() { md5 -q \"\$1\" 2>/dev/null || md5sum \"\$1\" 2>/dev/null | cut -d' ' -f1; }\n"
+            . "b=$b; real=$r\n"
+            . "[ -f \"\$b\" ] || { echo '@@ERR Yedek dosyası bulunamadı'; exit 1; }\n"
+            . "file -b \"\$b\" | grep -q ELF || { echo '@@ERR Yedek dosyası çalıştırılabilir bir program değil'; exit 1; }\n"
+            . "want=\$(sum \"\$b\"); stamp=\$(date +%Y%m%d-%H%M%S)\n"
+            // Geri alma öncesi şu anki dosya da yedeklenir: yanlış yöne dönülürse geri dönülebilir.
+            . "if [ -f \"\$real\" ]; then cp -p \"\$real\" \"\$real.bak-\$stamp\" || { echo '@@ERR mevcut dosya yedeklenemedi'; exit 1; }; fi\n"
+            . "if cp \"\$b\" \"\$real.new\" && chmod $perm \"\$real.new\" && mv -f \"\$real.new\" \"\$real\"; then\n"
+            . "  now=\$(sum \"\$real\")\n"
+            . "  if [ \"\$now\" = \"\$want\" ]; then echo \"@@DONE \$real|\$now|\$real.bak-\$stamp\"; else echo '@@ERR doğrulama başarısız (md5 farklı)'; fi\n"
+            . "else rm -f \"\$real.new\"; echo '@@ERR kopyalanamadı'; fi\n";
+
+        $out = $ssh->run($script, 120)['out'];
+
+        if (!preg_match('/^@@DONE (.+)$/m', $out, $d)) {
+            $err = preg_match('/^@@ERR (.+)$/m', $out, $e) ? $e[1] : 'bilinmeyen hata';
+            throw new ApiError('Geri alma yapılamadı: ' . $err, 502, 'rollback_failed');
+        }
+
+        [$real, $md5, $newBackup] = array_pad(explode('|', $d[1]), 3, '');
+
+        Audit::log('build.rollback', $actor, $backupPath, [
+            'kind' => $kind,
+            'target' => $real,
+            'md5' => $md5,
+            'previous_kept_as' => $newBackup,
+            'services' => $known['services'] ?? [],
+        ]);
+
+        return [
+            'restored' => [
+                'target' => $real,
+                'from' => $backupPath,
+                'md5' => $md5,
+                'previous_kept_as' => $newBackup,
+                'services' => $known['services'] ?? [],
+            ],
+            'message' => 'Önceki ikili geri yüklendi. Değişikliğin etkili olması için ilgili servisleri '
+                . 'yeniden başlatmanız gerekiyor: ' . implode(', ', $known['services'] ?? []),
+        ];
+    }
+
+    /**
      * Generates deployment shell script.
      * Metin2 game servers require chmod 777 by default for channel binaries and symlinks.
      * When deploy_safe_perms is enabled, chmod 755 is used instead.
