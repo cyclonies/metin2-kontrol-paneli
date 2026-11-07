@@ -73,3 +73,6 @@ $RECYCLE.BIN/
 .idea/
 *.sublime-project
 *.sublime-workspace
+
+# Yerelde derlenen LZO ikilisi (platforma göre otomatik üretilir)
+/app/bin/mt2lz

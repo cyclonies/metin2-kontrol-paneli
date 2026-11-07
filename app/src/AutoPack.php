@@ -24,13 +24,13 @@ final class AutoPack
     {
         $dirs = [
             Config::storage(self::STAGING_DIR),
-            Config::storage(self::PUBLIC_DIR),
+            self::publicDir(),
             Config::storage(self::HISTORY_DIR),
-            Config::storage(self::PUBLIC_DIR . '/images'),
-            Config::storage(self::PUBLIC_DIR . '/css'),
-            Config::storage(self::PUBLIC_DIR . '/patch'),
-            Config::storage(self::PUBLIC_DIR . '/patch/images'),
-            Config::storage(self::PUBLIC_DIR . '/patch/css'),
+            self::publicDir() . '/images',
+            self::publicDir() . '/css',
+            self::publicDir() . '/patch',
+            self::publicDir() . '/patch/images',
+            self::publicDir() . '/patch/css',
         ];
         foreach ($dirs as $d) {
             if (!is_dir($d)) {
@@ -54,7 +54,13 @@ final class AutoPack
             if (!is_executable($linuxBin)) {
                 @chmod($linuxBin, 0755);
             }
-            return $linuxBin;
+            // Başka bir mimaride (ör. Linux x86-64) derlenmiş bir dosya burada duruyorsa
+            // FreeBSD'de "Exec format error" verir. Bu yüzden gerçekten çalıştığı
+            // doğrulanmadan kullanılmaz; çalışmıyorsa aşağıda yerel olarak derlenir.
+            if (self::binIsRunnable($linuxBin)) {
+                return $linuxBin;
+            }
+            @unlink($linuxBin);
         }
 
         // On Linux / FreeBSD: On-the-fly compilation if binary doesn't exist
@@ -75,6 +81,27 @@ final class AutoPack
         }
 
         return $linuxBin;
+    }
+
+    /**
+     * Binary'nin bu makinede gerçekten çalışabildiğini doğrular.
+     *
+     * Argümansız çağrıda mt2lz kullanım metnini basar; yanlış mimaride derlenmiş bir
+     * dosya ise kabuk tarafından çalıştırılamaz (126/127 veya boş çıktı).
+     */
+    private static function binIsRunnable(string $bin): bool
+    {
+        static $cache = [];
+        if (array_key_exists($bin, $cache)) {
+            return $cache[$bin];
+        }
+
+        $out = [];
+        $code = 1;
+        @exec(escapeshellarg($bin) . ' 2>/dev/null', $out, $code);
+        $text = implode("\n", $out);
+
+        return $cache[$bin] = ($code === 0 && stripos($text, 'mt2lz') !== false);
     }
 
     /**
@@ -430,7 +457,7 @@ final class AutoPack
         }
 
         $stagingDir = Config::storage(self::STAGING_DIR);
-        $publicDir = Config::storage(self::PUBLIC_DIR);
+        $publicDir = self::publicDir();
         $verDir = $publicDir . '/' . $targetVersion;
         $historyDir = Config::storage(self::HISTORY_DIR);
 
@@ -493,10 +520,16 @@ final class AutoPack
         $crclistContent = implode("\r\n", $crclistLines) . "\r\n";
         file_put_contents($verDir . '/crclist', $crclistContent);
 
-        // 2. metin2torrent.config.xml dosyasını güncelle
+        /*
+         * 2. metin2torrent.config.xml'e BİLEREK DOKUNULMAZ.
+         *
+         * Oyuncuların hangi sürümü göreceğini bu dosyadaki crcversion belirler. Paketleme ile
+         * canlıya alma ayrıldığı için yeni sürüm burada yalnızca hazırlanır ve "onay bekliyor"
+         * durumunda kalır; dosyalar sunucuda durur ama hiçbir oyuncu onları görmez. Canlıya
+         * almak için activate() çağrılır. Hatalı bir paket çıktığında tek yapılacak, eski
+         * sürümü yeniden activate etmektir.
+         */
         $baseUrl = self::getBaseUrl();
-        $configXml = self::generateConfigXml($baseUrl, $targetVersion);
-        file_put_contents($publicDir . '/metin2torrent.config.xml', $configXml);
 
         // 3. Durumu ve sürüm geçmişini kaydet
         $snapshot = [
@@ -512,11 +545,12 @@ final class AutoPack
             'total_real_bytes' => $totalRealBytes,
             'total_lz_bytes' => $totalLzBytes,
             'config_url' => $baseUrl . 'metin2torrent.config.xml',
+            'live' => false,
         ];
 
         file_put_contents($historyDir . '/' . $targetVersion . '.json', json_encode($snapshot, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
 
-        $state['active_version'] = $targetVersion;
+        $state['pending_version'] = $targetVersion;
         $state['last_published_at'] = time();
         $state['history'] = array_slice(array_merge([$snapshot], $state['history'] ?? []), 0, 50);
         self::saveState($state);
@@ -532,12 +566,76 @@ final class AutoPack
         return [
             'ok' => true,
             'version' => $targetVersion,
+            'pending' => true,
+            'active_version' => (string) ($state['active_version'] ?? ''),
             'total_files' => count($crclistLines),
             'compressed' => $compressedCount,
             'reused' => $reusedCount,
             'real_size_fmt' => self::formatBytes($totalRealBytes),
             'lz_size_fmt' => self::formatBytes($totalLzBytes),
-            'message' => "AutoPack v{$targetVersion} sürümü başarıyla yayınlandı. Patcher anında güncellemeleri çekebilir.",
+            'message' => "AutoPack v{$targetVersion} paketlendi ve ONAY BEKLİYOR. Oyuncular henüz göremez; "
+                . 'kontrol ettikten sonra "Canlıya Al" ile yayına alın.',
+        ];
+    }
+
+    /**
+     * Hazırlanmış bir sürümü canlıya alır.
+     *
+     * Tek yaptığı, metin2torrent.config.xml içindeki crcversion değerini o sürüme çevirmektir;
+     * dosya kopyalanmaz, taşınmaz. Launcher bir sonraki açılışta yeni sürümü görür. Geri almak
+     * da aynı şekilde tek adımdır: önceki sürümü yeniden canlıya almak yeterlidir.
+     */
+    public static function activate(string $targetVersion, array $actor = []): array
+    {
+        self::initDirectories();
+        $targetVersion = trim($targetVersion);
+        if ($targetVersion === '' || !preg_match('/^[0-9A-Za-z._-]{1,32}$/', $targetVersion)) {
+            throw new RuntimeException("Geçersiz sürüm numarası: {$targetVersion}");
+        }
+
+        $publicDir = self::publicDir();
+        $crclist = $publicDir . '/' . $targetVersion . '/crclist';
+        if (!is_file($crclist)) {
+            throw new RuntimeException(
+                "Bu sürüm canlıya alınamaz: {$targetVersion}/crclist bulunamadı. Önce sürümü yayınlayın."
+            );
+        }
+
+        $state = self::getState();
+        $previous = (string) ($state['active_version'] ?? '');
+
+        $cfg = self::writeConfigXml($publicDir, self::getBaseUrl(), $targetVersion);
+
+        $state['active_version'] = $targetVersion;
+        $state['activated_at'] = time();
+        $state['previous_version'] = $previous;
+        if ((string) ($state['pending_version'] ?? '') === $targetVersion) {
+            unset($state['pending_version']);
+        }
+        if (!empty($state['history']) && is_array($state['history'])) {
+            foreach ($state['history'] as $i => $h) {
+                if (is_array($h) && (string) ($h['version'] ?? '') === $targetVersion) {
+                    $state['history'][$i]['live'] = true;
+                    $state['history'][$i]['activated_at'] = $state['activated_at'];
+                }
+            }
+        }
+        self::saveState($state);
+
+        try {
+            Audit::log('autopack_activated', $actor, "v{$targetVersion}", [
+                'previous_version' => $previous,
+                'config_mode' => $cfg['mode'],
+            ]);
+        } catch (\Throwable) {
+        }
+
+        return [
+            'ok' => true,
+            'version' => $targetVersion,
+            'previous_version' => $previous,
+            'config_mode' => $cfg['mode'],
+            'message' => "v{$targetVersion} canlıya alındı. Oyuncular launcher'ı açtığında güncellemeyi görecek.",
         ];
     }
 
@@ -548,7 +646,7 @@ final class AutoPack
     {
         self::initDirectories();
         $historyDir = Config::storage(self::HISTORY_DIR);
-        $publicDir = Config::storage(self::PUBLIC_DIR);
+        $publicDir = self::publicDir();
         $snapFile = $historyDir . '/' . $targetVersion . '.json';
 
         if (!is_file($snapFile)) {
@@ -560,23 +658,20 @@ final class AutoPack
             throw new RuntimeException("Sürüme ait crclist dosyası mevcut değil: {$targetVersion}");
         }
 
-        $baseUrl = self::getBaseUrl();
-        $configXml = self::generateConfigXml($baseUrl, $targetVersion);
-        file_put_contents($publicDir . '/metin2torrent.config.xml', $configXml);
-
-        $state = self::getState();
-        $state['active_version'] = $targetVersion;
-        self::saveState($state);
+        // Geri alma da canlıya almanın ta kendisidir: yalnızca crcversion değişir.
+        $res = self::activate($targetVersion, $actor);
 
         try {
             Audit::log('autopack_rollback', $actor, "v{$targetVersion}", [
                 'reverted_to' => $targetVersion,
+                'previous_version' => $res['previous_version'] ?? '',
             ]);
         } catch (\Throwable) {}
 
         return [
             'ok' => true,
             'version' => $targetVersion,
+            'previous_version' => $res['previous_version'] ?? '',
             'message' => "AutoPack aktif sürümü başarıyla v{$targetVersion} noktasına geri alındı.",
         ];
     }
@@ -649,8 +744,8 @@ final class AutoPack
             throw new RuntimeException("Yalnızca resim dosyaları (.png, .jpg, .webp) yüklenebilir.");
         }
 
-        $imagesDir = Config::storage(self::PUBLIC_DIR . '/patch/images');
-        $rootImagesDir = Config::storage(self::PUBLIC_DIR . '/images');
+        $imagesDir = self::publicDir() . '/patch/images';
+        $rootImagesDir = self::publicDir() . '/images';
         if (!is_dir($imagesDir)) {
             @mkdir($imagesDir, 0755, true);
         }
@@ -688,8 +783,8 @@ final class AutoPack
             throw new RuntimeException("Geçersiz resim verisi.");
         }
 
-        $imagesDir = Config::storage(self::PUBLIC_DIR . '/patch/images');
-        $rootImagesDir = Config::storage(self::PUBLIC_DIR . '/images');
+        $imagesDir = self::publicDir() . '/patch/images';
+        $rootImagesDir = self::publicDir() . '/images';
         if (!is_dir($imagesDir)) {
             @mkdir($imagesDir, 0755, true);
         }
@@ -713,8 +808,8 @@ final class AutoPack
     public static function getNews(): array
     {
         self::initDirectories();
-        $newsFile = Config::storage(self::PUBLIC_DIR . '/patch/index.html');
-        $configFile = Config::storage(self::PUBLIC_DIR . '/patch/news_data.json');
+        $newsFile = self::publicDir() . '/patch/index.html';
+        $configFile = self::publicDir() . '/patch/news_data.json';
 
         if (is_file($configFile)) {
             $data = json_decode((string) file_get_contents($configFile), true);
@@ -753,8 +848,8 @@ final class AutoPack
     public static function saveNews(array $newsData): bool
     {
         self::initDirectories();
-        $publicDir = Config::storage(self::PUBLIC_DIR . '/patch');
-        $rootDir = Config::storage(self::PUBLIC_DIR);
+        $publicDir = self::publicDir() . '/patch';
+        $rootDir = self::publicDir();
         $json = json_encode($newsData, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
 
         @file_put_contents($publicDir . '/news_data.json', $json);
@@ -1184,7 +1279,7 @@ HTML;
 XML;
     }
 
-    public static function saveSettings(?string $patchUrl, ?string $clientPath, ?string $runPath): array
+    public static function saveSettings(?string $patchUrl, ?string $clientPath, ?string $runPath, ?string $publicDir = null): array
     {
         $res = [];
         $state = self::getState();
@@ -1215,13 +1310,24 @@ XML;
             $state['run_path'] = $cleanRun;
             $res['run_path'] = $cleanRun;
         }
+        if ($publicDir !== null) {
+            $cleanDir = rtrim(str_replace('\\', '/', trim($publicDir)), '/');
+            try {
+                Settings::set('autopack_public_dir', $cleanDir);
+            } catch (\Throwable) {
+            }
+            $state['public_dir'] = $cleanDir;
+            $res['public_dir'] = $cleanDir;
+        }
         self::saveState($state);
 
         if (!empty($state['active_version'])) {
+            // Var olan config korunur; yalnızca sürüm ve adres güncellenir.
             $targetUrl = !empty($state['patch_url']) ? $state['patch_url'] : self::getBaseUrl();
-            $xml = self::generateConfigXml($targetUrl, (string) $state['active_version']);
-            @file_put_contents(Config::storage(self::PUBLIC_DIR . '/metin2torrent.config.xml'), $xml);
-            @file_put_contents(Config::storage(self::PUBLIC_DIR . '/patch/metin2torrent.config.xml'), $xml);
+            self::writeConfigXml(self::publicDir(), $targetUrl, (string) $state['active_version']);
+            if (is_dir(self::publicDir() . '/patch')) {
+                self::writeConfigXml(self::publicDir() . '/patch', $targetUrl, (string) $state['active_version']);
+            }
         }
 
         return $res;
@@ -1249,8 +1355,14 @@ XML;
             $runPath = 'metin2client.bin';
         }
 
+        $pendingVer = trim((string) ($state['pending_version'] ?? ''));
+        $pendingReady = $pendingVer !== '' && is_file(self::publicDir() . '/' . $pendingVer . '/crclist');
+
         return [
             'active_version' => $activeVer,
+            'pending_version' => $pendingVer,
+            'pending_ready' => $pendingReady,
+            'public_dir' => self::publicDir(),
             'last_published_at' => $state['last_published_at'] ?? 0,
             'last_published_fmt' => !empty($state['last_published_at']) ? date('d/m/Y H:i', (int) $state['last_published_at']) : 'Hiç yayınlanmadı',
             'base_url' => $baseUrl,
@@ -1262,6 +1374,73 @@ XML;
             'scan' => $scan,
             'history' => $state['history'] ?? [],
         ];
+    }
+
+    /**
+     * Yayın klasörü.
+     *
+     * Varsayılan: storage/patch/public. "autopack_public_dir" ayarı doluysa doğrudan oraya
+     * yazılır. Panel ile patcher aynı sunucuda olduğunda bu ayarı patcher'ın web köküne
+     * vermek, yayınlanan dosyaların ayrıca taşınması ihtiyacını tamamen ortadan kaldırır.
+     */
+    public static function publicDir(): string
+    {
+        try {
+            $dir = trim((string) Settings::get('autopack_public_dir'));
+            if ($dir !== '') {
+                $dir = rtrim(str_replace('\\', '/', $dir), '/');
+                if (!is_dir($dir)) {
+                    @mkdir($dir, 0755, true);
+                }
+                if (is_dir($dir) && is_writable($dir)) {
+                    return $dir;
+                }
+            }
+        } catch (\Throwable) {
+        }
+        return Config::storage(self::PUBLIC_DIR);
+    }
+
+    /**
+     * metin2torrent.config.xml yazar.
+     *
+     * Dosya zaten varsa ÜZERİNE YAZMAZ: yalnızca foreground_patch etiketindeki crcversion ve
+     * crcpatch_url değerlerini günceller. Canlı config'de notice sayfası, port aralığı,
+     * hız/seeding ayarları ve patcher exe tanımı gibi launcher'ın çalışması için gerekli
+     * ayarlar bulunur; bunların korunması şarttır.
+     *
+     * @return array{mode: string, path: string}
+     */
+    public static function writeConfigXml(string $publicDir, string $baseUrl, string $version): array
+    {
+        $path = $publicDir . '/metin2torrent.config.xml';
+        $existing = is_file($path) ? (string) file_get_contents($path) : '';
+
+        if ($existing !== '' && stripos($existing, '<foreground_patch') !== false) {
+            $url = rtrim($baseUrl, '/') . '/';
+            $updated = preg_replace_callback(
+                '/<foreground_patch\b[^>]*?\/?>/i',
+                static function (array $m) use ($url, $version): string {
+                    $tag = $m[0];
+                    $tag = preg_match('/\bcrcversion\s*=\s*"[^"]*"/i', $tag)
+                        ? (string) preg_replace('/\bcrcversion\s*=\s*"[^"]*"/i', 'crcversion="' . $version . '"', $tag)
+                        : (string) preg_replace('/\s*(\/?>)$/', ' crcversion="' . $version . '"$1', $tag);
+                    $tag = preg_match('/\bcrcpatch_url\s*=\s*"[^"]*"/i', $tag)
+                        ? (string) preg_replace('/\bcrcpatch_url\s*=\s*"[^"]*"/i', 'crcpatch_url="' . $url . '"', $tag)
+                        : (string) preg_replace('/\s*(\/?>)$/', ' crcpatch_url="' . $url . '"$1', $tag);
+                    return $tag;
+                },
+                $existing,
+                1
+            );
+            if (is_string($updated) && $updated !== '') {
+                file_put_contents($path, $updated);
+                return ['mode' => 'preserved', 'path' => $path];
+            }
+        }
+
+        file_put_contents($path, self::generateConfigXml($baseUrl, $version));
+        return ['mode' => 'generated', 'path' => $path];
     }
 
     public static function getBaseUrl(): string

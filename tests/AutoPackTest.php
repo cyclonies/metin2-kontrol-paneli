@@ -18,6 +18,67 @@ final class AutoPackTest extends TestCase
         ];
     }
 
+    /** @var array<string,string|null> Test sırasında değiştirilen dosyaların yedeği. */
+    private array $backup = [];
+
+    /**
+     * Testler panelin gerçek storage dizinine yazar. Bu yüzden yalnızca bu testin
+     * ürettiği sürüm klasörleri ve durum dosyaları sıfırlanır; depodaki asıl launcher
+     * dosyalarına dokunulmaz ve değiştirilen dosyalar tearDown ile geri konur.
+     */
+    private function isolateReleaseState(array $versions): void
+    {
+        AutoPack::initDirectories();
+
+        foreach ([AutoPack::STATE_FILE, AutoPack::PUBLIC_DIR . '/metin2torrent.config.xml'] as $rel) {
+            $path = Config::storage($rel);
+            $this->backup[$path] = is_file($path) ? (string) file_get_contents($path) : null;
+            @unlink($path);
+        }
+
+        foreach ($versions as $v) {
+            $this->purgeDir(Config::storage(AutoPack::PUBLIC_DIR . '/' . $v));
+            @unlink(Config::storage(AutoPack::HISTORY_DIR . '/' . $v . '.json'));
+        }
+
+        AutoPack::initDirectories();
+    }
+
+    public function tearDown(): void
+    {
+        foreach ($this->backup as $path => $content) {
+            if ($content === null) {
+                @unlink($path);
+            } else {
+                @file_put_contents($path, $content);
+            }
+        }
+        $this->backup = [];
+    }
+
+    private function purgeDir(string $dir): void
+    {
+        if (!is_dir($dir)) {
+            return;
+        }
+
+        $items = new \RecursiveIteratorIterator(
+            new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS),
+            \RecursiveIteratorIterator::CHILD_FIRST
+        );
+
+        foreach ($items as $item) {
+            /** @var \SplFileInfo $item */
+            if ($item->isDir()) {
+                @rmdir($item->getPathname());
+            } else {
+                @unlink($item->getPathname());
+            }
+        }
+
+        @rmdir($dir);
+    }
+
     public function testDirectoryInitialization(): void
     {
         [$staging, $public] = $this->initTestDirs();
@@ -53,9 +114,16 @@ final class AutoPackTest extends TestCase
         @unlink($tmpLz);
     }
 
+    /**
+     * Yayın akışı: paketleme canlıya almaz.
+     *
+     * publish() sürümü hazırlar ve ONAY BEKLEYEN duruma alır; oyuncuların gördüğü crcversion
+     * yalnızca activate() ile değişir. Böylece hatalı bir paket canlıya kendiliğinden çıkmaz.
+     */
     public function testPublishAndRollbackWorkflow(): void
     {
         [$staging, $public] = $this->initTestDirs();
+        $this->isolateReleaseState(['0.0.0.1', '0.0.0.2']);
 
         // 1. Staging'e test dosyaları yerleştir
         $packDir = $staging . '/pack';
@@ -69,10 +137,11 @@ final class AutoPackTest extends TestCase
         $scan = AutoPack::scanStaging();
         $this->assertGreaterThanOrEqual(2, $scan['summary']['total_files']);
 
-        // 3. v0.0.0.1 Yayınla
+        // 3. v0.0.0.1 paketle: dosyalar üretilir ama sürüm onay bekler
         $pub1 = AutoPack::publish('0.0.0.1', 'v1 test sürümü', ['username' => 'test_admin']);
         $this->assertTrue($pub1['ok']);
         $this->assertEquals('0.0.0.1', $pub1['version']);
+        $this->assertTrue($pub1['pending'] ?? false, 'publish() sürümü doğrudan canlıya almamalıdır.');
 
         // crclist kontrolü
         $crclistPath = $public . '/0.0.0.1/crclist';
@@ -81,25 +150,43 @@ final class AutoPackTest extends TestCase
         $this->assertStringContainsString('pack/root.epk', $content);
         $this->assertStringContainsString('metin2client.bin', $content);
 
-        // XML kontrolü
+        // Onay verilmeden launcher yapılandırması bu sürümü göstermemeli
         $xmlPath = $public . '/metin2torrent.config.xml';
-        $this->assertTrue(is_file($xmlPath), 'metin2torrent.config.xml bulunmalıdır.');
-        $xmlContent = file_get_contents($xmlPath);
-        $this->assertStringContainsString('crcversion="0.0.0.1"', $xmlContent);
+        if (is_file($xmlPath)) {
+            $this->assertStringNotContainsString(
+                'crcversion="0.0.0.1"',
+                (string) file_get_contents($xmlPath),
+                'Onay bekleyen sürüm oyunculara görünmemelidir.'
+            );
+        }
 
-        // 4. v0.0.0.2 Güncelle ve Yayınla
+        $state = AutoPack::getState();
+        $this->assertEquals('0.0.0.1', (string) ($state['pending_version'] ?? ''));
+        $this->assertNotEquals('0.0.0.1', (string) ($state['active_version'] ?? ''));
+
+        // 4. Onayla: artık oyuncular bu sürümü görür
+        $act1 = AutoPack::activate('0.0.0.1', ['username' => 'test_admin']);
+        $this->assertTrue($act1['ok']);
+        $this->assertTrue(is_file($xmlPath), 'metin2torrent.config.xml bulunmalıdır.');
+        $this->assertStringContainsString('crcversion="0.0.0.1"', (string) file_get_contents($xmlPath));
+        $this->assertEquals('0.0.0.1', (string) (AutoPack::getState()['active_version'] ?? ''));
+        $this->assertSame('', (string) (AutoPack::getState()['pending_version'] ?? ''));
+
+        // 5. v0.0.0.2 paketle: canlı sürüm hâlâ v1
         file_put_contents($packDir . '/root.epk', 'ROOT_EPK_V2_MODIFIED_CONTENT');
         $pub2 = AutoPack::publish('0.0.0.2', 'v2 güncellemesi', ['username' => 'test_admin']);
         $this->assertTrue($pub2['ok']);
+        $this->assertStringContainsString('crcversion="0.0.0.1"', (string) file_get_contents($xmlPath));
 
-        $xmlContent2 = file_get_contents($xmlPath);
-        $this->assertStringContainsString('crcversion="0.0.0.2"', $xmlContent2);
+        // Onaydan sonra v2 canlıya çıkar
+        AutoPack::activate('0.0.0.2', ['username' => 'test_admin']);
+        $this->assertStringContainsString('crcversion="0.0.0.2"', (string) file_get_contents($xmlPath));
 
-        // 5. Rollback yap
+        // 6. Rollback: geri alma da tek değeri değiştirir
         $roll = AutoPack::rollback('0.0.0.1', ['username' => 'test_admin']);
         $this->assertTrue($roll['ok']);
-        $xmlContentRolled = file_get_contents($xmlPath);
-        $this->assertStringContainsString('crcversion="0.0.0.1"', $xmlContentRolled);
+        $this->assertStringContainsString('crcversion="0.0.0.1"', (string) file_get_contents($xmlPath));
+        $this->assertEquals('0.0.0.1', (string) (AutoPack::getState()['active_version'] ?? ''));
     }
 
     public function testNewsGeneration(): void

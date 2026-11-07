@@ -6919,6 +6919,7 @@ async loadCrashes() {
       $('#autopack-btn-sync')?.addEventListener('click', () => this.syncClient());
       $('#autopack-file-zip')?.addEventListener('change', e => this.uploadZip(e));
       $('#autopack-btn-publish')?.addEventListener('click', () => this.openPublishModal());
+      $('#autopack-btn-activate')?.addEventListener('click', () => this.activatePending());
       $('#autopack-publish-close')?.addEventListener('click', () => $('#autopack-publish-modal')?.close());
       $('#autopack-publish-cancel')?.addEventListener('click', () => $('#autopack-publish-modal')?.close());
       $('#autopack-publish-confirm')?.addEventListener('click', () => this.executePublish());
@@ -7095,6 +7096,22 @@ async loadCrashes() {
       if ($('#autopack-metric-date')) {
         $('#autopack-metric-date').textContent = 'Yayınlanma: ' + (s.last_published_fmt || 'Henüz yapılmadı');
       }
+
+      // Hazırlanmış ama henüz canlıya alınmamış sürüm: oyuncular bunu göremez.
+      const pending = (s.pending_version || '').trim();
+      const pendingBadge = $('#autopack-metric-pending');
+      const activateBtn = $('#autopack-btn-activate');
+      const canActivate = pending !== '' && pending !== s.active_version && s.pending_ready;
+      if (pendingBadge) {
+        pendingBadge.hidden = !canActivate;
+        pendingBadge.textContent = canActivate ? `v${pending} onay bekliyor` : 'Onay bekliyor';
+      }
+      if (activateBtn) {
+        activateBtn.hidden = !canActivate;
+        if (canActivate) {
+          activateBtn.querySelector('span').textContent = `v${pending} Canlıya Al`;
+        }
+      }
       const sm = s.scan?.summary || {};
       if ($('#autopack-metric-staging')) {
         $('#autopack-metric-staging').textContent = sm.total_files || 0;
@@ -7249,6 +7266,36 @@ async loadCrashes() {
       }).join('');
     },
 
+    /**
+     * Hazırlanan sürümü oyunculara açar. Yalnızca crcversion değişir; dosyalar zaten yerinde.
+     */
+    async activatePending() {
+      const version = (this.status?.pending_version || '').trim();
+      if (!version) { return; }
+
+      const ok = await dialog({
+        title: 'Sürümü canlıya al',
+        confirmText: 'Canlıya Al',
+        tone: 'primary',
+        iconName: 'check-circle',
+        message: `<strong>v${esc(version)}</strong> oyunculara açılacak. Launcher'ı açan herkes güncellemeyi görüp indirecek.`
+          + `<br><span class="muted sm">Sorun çıkarsa Geçmiş sekmesinden önceki sürümü seçerek anında geri alabilirsiniz.</span>`,
+      });
+      if (!ok) { return; }
+
+      const btn = $('#autopack-btn-activate');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await Api.post('autopack/activate', { version });
+        toast(res.message || `v${version} canlıya alındı.`, { type: 'success', timeout: 8000 });
+        await this.loadStatus();
+      } catch (err) {
+        fail(err, 'Canlıya alma hatası');
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    },
+
     openPublishModal() {
       const modal = $('#autopack-publish-modal');
       if (!modal) return;
@@ -7302,7 +7349,7 @@ async loadCrashes() {
         if (res.ok) {
           if (bar) bar.style.width = '100%';
           if (statusText) statusText.textContent = 'Yayınlama tamamlandı!';
-          toast(res.message || `v${version} sürümü başarıyla yayınlandı!`, { type: 'success' });
+          toast(res.message || `v${version} paketlendi ve onay bekliyor.`, { type: 'success', timeout: 8000 });
           setTimeout(() => {
             $('#autopack-publish-modal')?.close();
             this.loadStatus();

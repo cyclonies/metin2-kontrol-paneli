@@ -60,6 +60,9 @@ if (!class_exists(\PHPUnit\Framework\TestCase::class)) {
             public static function assertEquals(mixed $expected, mixed $actual, string $message = ""): void {
                 if ($expected != $actual) throw new AssertionFailedError($message ?: "Failed equality assertion");
             }
+            public static function assertNotEquals(mixed $expected, mixed $actual, string $message = ""): void {
+                if ($expected == $actual) throw new AssertionFailedError($message ?: "Failed inequality assertion");
+            }
             public static function assertSame(mixed $expected, mixed $actual, string $message = ""): void {
                 if ($expected !== $actual) throw new AssertionFailedError($message ?: "Failed identity assertion");
             }

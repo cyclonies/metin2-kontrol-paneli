@@ -860,6 +860,15 @@ final class Api
                     throw new ApiError($e->getMessage(), 400);
                 }
             }],
+            // Hazırlanmış sürümü canlıya alır: yalnızca crcversion değişir, dosya taşınmaz.
+            'POST autopack/activate' => ['perm' => 'settings.manage', 'fn' => function (array $u) use ($in) {
+                $ver = $in()->str('version', 1, 32, 'Sürüm');
+                try {
+                    return AutoPack::activate($ver, $u);
+                } catch (\RuntimeException $e) {
+                    throw new ApiError($e->getMessage(), 400);
+                }
+            }],
             'POST autopack/rollback' => ['perm' => 'settings.manage', 'fn' => function (array $u) use ($in) {
                 $ver = $in()->str('version', 1, 32, 'Sürüm');
                 try {

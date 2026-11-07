@@ -41,6 +41,9 @@ foreach ($testFiles as $file) {
         $testName = basename($file) . '::' . $m->getName();
 
         try {
+            if (method_exists($instance, 'setUp')) {
+                $instance->setUp();
+            }
             $m->invoke($instance);
             if ($expected = $instance->getExpectedException()) {
                 throw new \RuntimeException("Expected exception '$expected' was not thrown.");

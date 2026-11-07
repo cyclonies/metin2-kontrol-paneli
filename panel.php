@@ -1358,6 +1358,7 @@ $e = [Page::class, 'e'];
             <button type="button" class="btn btn--secondary" id="autopack-btn-scan"><i data-i="refresh-cw"></i><span>Staging'i Tara</span></button>
             <button type="button" class="btn btn--secondary" id="autopack-btn-preview"><i data-i="play-circle"></i><span>Patcher'ı Önizle</span></button>
             <button type="button" class="btn btn--primary" id="autopack-btn-publish"><i data-i="upload-cloud"></i><span>Yeni Sürüm Yayınla</span></button>
+            <button type="button" class="btn btn--success" id="autopack-btn-activate" hidden title="Hazırlanan sürümü oyunculara açar"><i data-i="check-circle"></i><span>Canlıya Al</span></button>
           </div>
         </div>
 
@@ -1368,6 +1369,7 @@ $e = [Page::class, 'e'];
             <div style="display:flex;align-items:baseline;gap:8px;">
               <strong style="font-size:24px;font-family:var(--mono);color:var(--accent);" id="autopack-metric-version">v0.0.0.1</strong>
               <span class="badge badge--success" id="autopack-metric-badge">Canlıda</span>
+              <span class="badge badge--warning" id="autopack-metric-pending" hidden>Onay bekliyor</span>
             </div>
             <div class="muted sm" style="margin-top:4px;" id="autopack-metric-date">Yayınlanma: Bekleniyor</div>
           </div>
