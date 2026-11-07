@@ -225,7 +225,6 @@ final class AutoPack
 
     public static function getClientPath(): string
     {
-        $default = 'C:\\Users\\Ozan\\Desktop\\İşler\\anka2_v5.0_Stable\\Client';
         $state = self::getState();
         if (!empty($state['client_path']) && is_dir($state['client_path'])) {
             return (string) $state['client_path'];
@@ -236,7 +235,13 @@ final class AutoPack
                 return $saved;
             }
         } catch (\Throwable) {}
-        return $default;
+
+        $winDefault = 'C:\\Users\\Ozan\\Desktop\\İşler\\anka2_v5.0_Stable\\Client';
+        if (DIRECTORY_SEPARATOR === '\\' && is_dir($winDefault)) {
+            return $winDefault;
+        }
+
+        return '';
     }
 
     /**
@@ -249,8 +254,11 @@ final class AutoPack
         if ($targetDir === '') {
             $targetDir = self::getClientPath();
         }
-        if (!is_dir($targetDir)) {
-            throw new RuntimeException("Belirtilen Metin2 Client klasörü bulunamadı: {$targetDir}");
+        if ($targetDir === '' || !is_dir($targetDir)) {
+            $msg = $targetDir !== ''
+                ? "Belirtilen Metin2 Client klasörü bulunamadı: '{$targetDir}'."
+                : "Metin2 Client yolu henüz ayarlanmamış.";
+            throw new RuntimeException("{$msg} Lütfen 'Patcher Yapılandırması' sekmesinden geçerli Metin2 Client dizinini kaydedin.");
         }
 
         $stagingDir = Config::storage(self::STAGING_DIR);

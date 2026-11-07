@@ -834,42 +834,66 @@ final class Api
             'GET autopack/status' => ['perm' => 'settings.manage', 'fn' => fn() => [
                 'status' => AutoPack::getStatus(),
             ]],
-            'POST autopack/scan' => ['perm' => 'settings.manage', 'fn' => fn() => [
-                'scan' => AutoPack::scanStaging(),
-            ]],
+            'POST autopack/scan' => ['perm' => 'settings.manage', 'fn' => function () {
+                try {
+                    return ['scan' => AutoPack::scanStaging()];
+                } catch (\RuntimeException $e) {
+                    throw new ApiError($e->getMessage(), 400);
+                }
+            }],
             'POST autopack/sync' => ['perm' => 'settings.manage', 'fn' => function (array $u) use ($in) {
                 $i = $in();
                 $path = $i->has('client_path') ? $i->str('client_path', 1, 500, 'Client Yolu') : null;
-                return AutoPack::syncFromClient($path);
+                try {
+                    return AutoPack::syncFromClient($path);
+                } catch (\RuntimeException $e) {
+                    throw new ApiError($e->getMessage(), 400);
+                }
             }],
             'POST autopack/publish' => ['perm' => 'settings.manage', 'fn' => function (array $u) use ($in) {
                 $i = $in();
                 $ver = $i->str('version', 1, 32, 'Sürüm');
                 $note = $i->has('changelog') ? $i->str('changelog', 0, 5000, 'Değişiklik Notu') : '';
-                return AutoPack::publish($ver, $note, $u);
+                try {
+                    return AutoPack::publish($ver, $note, $u);
+                } catch (\RuntimeException $e) {
+                    throw new ApiError($e->getMessage(), 400);
+                }
             }],
             'POST autopack/rollback' => ['perm' => 'settings.manage', 'fn' => function (array $u) use ($in) {
                 $ver = $in()->str('version', 1, 32, 'Sürüm');
-                return AutoPack::rollback($ver, $u);
+                try {
+                    return AutoPack::rollback($ver, $u);
+                } catch (\RuntimeException $e) {
+                    throw new ApiError($e->getMessage(), 400);
+                }
             }],
             'GET autopack/news' => ['perm' => 'settings.manage', 'fn' => fn() => [
                 'news' => AutoPack::getNews(),
             ]],
             'POST autopack/news' => ['perm' => 'settings.manage', 'fn' => function (array $u) {
                 $data = Request::body();
-                AutoPack::saveNews(is_array($data) ? $data : []);
-                return ['ok' => true, 'message' => 'Patcher haberleri başarıyla güncellendi.'];
+                try {
+                    AutoPack::saveNews(is_array($data) ? $data : []);
+                    return ['ok' => true, 'message' => 'Patcher haberleri başarıyla güncellendi.'];
+                } catch (\RuntimeException $e) {
+                    throw new ApiError($e->getMessage(), 400);
+                }
             }],
             'POST autopack/image' => ['perm' => 'settings.manage', 'fn' => function (array $u) {
                 $target = (string) ($_POST['target'] ?? '');
-                if (!empty($_FILES['file'])) {
-                    return AutoPack::saveImage($target, $_FILES['file']);
+                try {
+                    if (!empty($_FILES['file'])) {
+                        return AutoPack::saveImage($target, $_FILES['file']);
+                    }
+                    $body = Request::body();
+                    if (is_array($body) && !empty($body['data_url'])) {
+                        return AutoPack::saveImageBase64((string)($body['target'] ?? $target), (string)$body['data_url']);
+                    }
+                    throw new ApiError("Yüklenecek görsel verisi bulunamadı.", 400);
+                } catch (\RuntimeException $e) {
+                    throw new ApiError($e->getMessage(), 400);
                 }
-                $body = Request::body();
-                if (is_array($body) && !empty($body['data_url'])) {
-                    return AutoPack::saveImageBase64((string)($body['target'] ?? $target), (string)$body['data_url']);
-                }
-                throw new RuntimeException("Yüklenecek görsel verisi bulunamadı.");
             }],
             'POST autopack/settings' => ['perm' => 'settings.manage', 'fn' => function (array $u) use ($in) {
                 $i = $in();
