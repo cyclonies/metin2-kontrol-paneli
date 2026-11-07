@@ -863,14 +863,27 @@ final class Api
                 if ($sha256 !== null && $sha256 !== '' && !preg_match('/^[a-f0-9]{64}$/i', trim($sha256))) {
                     throw ApiError::validation('sha256', 'SHA-256 özeti 64 haneli onaltılık bir değer olmalı.');
                 }
-                return Updater::apply($version, $downloadUrl, $sha256, $u);
+                /*
+                 * Updater::apply() sebebi açıkça anlatan hatalar atıyor ("bu sürüm için
+                 * yayınlanmış SHA-256 özeti yok" gibi). Yakalanmadığında kullanıcı
+                 * "beklenmeyen bir sunucu hatası" görüyor ve ne yapacağını bilemiyordu.
+                 */
+                try {
+                    return Updater::apply($version, $downloadUrl, $sha256, $u);
+                } catch (\RuntimeException $e) {
+                    throw new ApiError($e->getMessage(), 409, 'update_failed');
+                }
             }],
             'POST settings/updates/rollback' => ['perm' => 'settings.manage', 'fn' => function (array $u) use ($in) {
                 if ($u['role'] !== 'sistem' && !Users::can($u, 'updates.manage')) {
                     throw ApiError::forbidden('Geri alma yetkiniz yok; yalnızca Sistem Yöneticisi çalıştırabilir.');
                 }
                 $file = $in()->str('backup_file', 1, 255, 'Yedek dosyası');
-                return Updater::rollback($file, $u);
+                try {
+                    return Updater::rollback($file, $u);
+                } catch (\RuntimeException $e) {
+                    throw new ApiError($e->getMessage(), 409, 'rollback_failed');
+                }
             }],
             'GET settings/updates/logs' => ['perm' => 'settings.manage', 'fn' => fn() => [
                 'logs' => Updater::getLogs(200),

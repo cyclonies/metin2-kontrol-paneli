@@ -2,6 +2,20 @@
 
 Sürüm notlarının tamamı `docs/releases/` altında ve GitHub Releases sayfasında tutulur.
 
+## [1.4.2] — Güncelleyici hatası ve eksik dağıtım paketleri
+
+Panelden güncelleme "Beklenmeyen bir sunucu hatası" veriyordu. İki sorun üst üste binmişti:
+
+- v1.2.0 – v1.4.1 sürümlerinde `panel-release-X.zip` ve `checksums.sha256` yoktu (dört etiket
+  tek seferde gönderilince GitHub iş akışı olayı üretmedi). Güncelleyici doğrulanmamış paketi
+  doğru biçimde reddediyordu. Dağıtım iş akışı artık elle de tetiklenebiliyor.
+- `Updater::apply()` sebebi açıkça yazıyordu ama API rotası istisnayı yakalamıyordu; kullanıcı
+  yalnızca genel bir sunucu hatası görüyordu. Güncelleme ve geri alma uçları hatayı gösteriyor.
+- İş akışı `generate_release_notes: true` ile elle yazılmış notların üstüne yazabiliyordu;
+  artık `docs/releases/<etiket>.md` varsa release gövdesi ondan geliyor.
+
+Ayrıntılar: [`docs/releases/v1.4.2.md`](docs/releases/v1.4.2.md)
+
 ## [1.4.1] — Mobil düzen: yatay kayma giderildi
 
 Telefonda sayfanın yana kaymasının sebebi ölçülerek bulundu (başsız Chrome'da 320/360/390/412 px).

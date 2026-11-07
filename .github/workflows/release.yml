@@ -4,6 +4,15 @@ on:
   push:
     tags:
       - 'v*.*.*'
+  # Elle tetikleme: etiket zaten varken dagitim paketini yeniden uretmek icin.
+  # (GitHub, tek seferde ucten fazla etiket gonderildiginde olay uretmiyor; o durumda
+  # paketler eksik kaliyor ve panelin guncelleyicisi dogrulama dosyasini bulamiyor.)
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Paketlenecek etiket (orn. v1.4.1)'
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -14,6 +23,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - name: Setup PHP 8.2
         uses: shivammathur/setup-php@v2
@@ -31,8 +42,10 @@ jobs:
 
       - name: Build clean distribution package
         run: |
-          TAG_NAME="${GITHUB_REF#refs/tags/}"
+          TAG_NAME="${{ inputs.tag }}"
+          [ -n "$TAG_NAME" ] || TAG_NAME="${GITHUB_REF#refs/tags/}"
           VERSION="${TAG_NAME#v}"
+          echo "TAG_NAME=${TAG_NAME}" >> $GITHUB_ENV
           ZIP_NAME="panel-release-${VERSION}.zip"
           
           # Create clean release archive excluding sensitive configs, git, and dev tests
@@ -64,13 +77,28 @@ jobs:
           echo "ZIP_NAME=${ZIP_NAME}" >> $GITHUB_ENV
           echo "VERSION=${VERSION}" >> $GITHUB_ENV
 
+      # Surum notu depoda yazilmissa release govdesi ondan gelir. Aksi halde
+      # action'in otomatik notu, elle yazilmis notlarin uzerine yazardi.
+      - name: Resolve release notes
+        id: notes
+        run: |
+          NOTES="docs/releases/${TAG_NAME}.md"
+          if [ -f "$NOTES" ]; then
+            echo "path=${NOTES}" >> $GITHUB_OUTPUT
+            echo "auto=false" >> $GITHUB_OUTPUT
+          else
+            echo "path=" >> $GITHUB_OUTPUT
+            echo "auto=true" >> $GITHUB_OUTPUT
+          fi
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          name: "Kontrol Merkezi v${{ env.VERSION }}"
+          tag_name: ${{ env.TAG_NAME }}
           draft: false
-          prerelease: contains(github.ref, '-beta') || contains(github.ref, '-rc')
-          generate_release_notes: true
+          prerelease: contains(env.TAG_NAME, '-beta') || contains(env.TAG_NAME, '-rc')
+          body_path: ${{ steps.notes.outputs.path }}
+          generate_release_notes: ${{ steps.notes.outputs.auto == 'true' }}
           files: |
             ${{ env.ZIP_NAME }}
             app/manifest.json
