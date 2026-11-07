@@ -1060,7 +1060,10 @@ final class Api
             'GET ops/quest/list' => ['perm' => 'files.read', 'fn' => fn() => Operations::questList(Ssh::connect())],
             'GET ops/quest/read' => ['perm' => 'files.read', 'fn' => fn(array $u) => Operations::questRead(Ssh::connect(), $q()->str('file', 1, 250, 'Dosya'), $u)],
             'POST ops/quest/save' => ['perm' => 'files.write', 'fn' => fn(array $u) => Operations::questSave(Ssh::connect(null, null, $u), $in()->str('file', 1, 250, 'Quest dosyası'), (string) ($in()->raw('content') ?? ''), $u)],
-            'GET ops/backups' => ['perm' => 'settings.manage', 'fn' => fn() => ['backups' => Operations::backupsList(Ssh::connect())]],
+            // backupsList() zaten ['backups' => [...], 'count' => N] döndürüyor; bir kez daha
+            // sarmalanınca istemciye {"backups":{"backups":[...]}} gidiyordu ve arayüz listeyi
+            // dizi sanıp length'ine baktığı için hep "yedek yok" diyordu.
+            'GET ops/backups' => ['perm' => 'settings.manage', 'fn' => fn() => Operations::backupsList(Ssh::connect())],
             'POST ops/backups/create' => ['perm' => 'settings.manage', 'fn' => fn(array $u) => Operations::backupCreate(Ssh::connect(null, null, $u), $in()->enum('type', ['all', 'db', 'files'], 'Yedek türü'), $u)],
             'POST ops/backups/delete' => ['perm' => 'settings.manage', 'fn' => function (array $u) use ($in) {
                 Operations::backupDelete(Ssh::connect(null, null, $u), $in()->str('path', 1, 500, 'Yedek yolu'), $u);
