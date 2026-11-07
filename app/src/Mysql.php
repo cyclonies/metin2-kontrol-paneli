@@ -12,7 +12,11 @@ use M2\Http\ApiError;
  * MySQL login for terminal commands without typing a password. The game's own account is read
  * from the db core's conf.txt (SQL_ACCOUNT = "host db user password port") and written to a
  * private option file (~/.m2panel-my.cnf, mode 600) over SFTP — so the password never appears
- * in the terminal, in shell history or in `ps`. Commands then use --defaults-extra-file.
+ * in the terminal, in shell history or in `ps`. Commands then use --defaults-file.
+ *
+ * --defaults-extra-file DEĞİL: o seçenek sistemin kendi seçenek dosyalarını (ör. kullanıcının
+ * ~/.my.cnf dosyası) da okumaya devam eder. Orada eski/yanlış bir şifre kalmışsa her mysql ve
+ * mysqldump çağrısı "Access denied" ile başarısız olur; --defaults-file yalnızca bu dosyayı okur.
  */
 final class Mysql
 {

@@ -653,7 +653,7 @@ final class Operations
             } else {
                 $mysql = Mysql::prepare($ssh, $actor);
                 $cnfFile = Ssh::q($mysql['file']);
-                $cmd = 'mkdir -p ' . Ssh::q($outDir) . ' && mysqldump --defaults-extra-file=' . $cnfFile . ' --all-databases 2>&1 | gzip > ' . Ssh::q($targetFile);
+                $cmd = 'mkdir -p ' . Ssh::q($outDir) . ' && mysqldump --defaults-file=' . $cnfFile . ' --all-databases 2>&1 | gzip > ' . Ssh::q($targetFile);
                 $res = $ssh->run($cmd, 90);
             }
         } elseif ($type === 'files') {
@@ -1324,15 +1324,15 @@ final class Operations
 
             try {
                 // Test veritabanını oluştur
-                $ssh->run('mysql --defaults-extra-file=' . $cnf . ' -e "CREATE DATABASE IF NOT EXISTS \`' . $testDb . '\`" 2>&1', 15);
+                $ssh->run('mysql --defaults-file=' . $cnf . ' -e "CREATE DATABASE IF NOT EXISTS \`' . $testDb . '\`" 2>&1', 15);
 
                 // Yedeği test veritabanına aktar (hızlı doğrulama)
                 $catCmd = str_ends_with($real, '.gz') ? 'zcat ' . Ssh::q($real) : 'cat ' . Ssh::q($real);
-                $cmd = $catCmd . ' | head -c 10485760 | mysql --defaults-extra-file=' . $cnf . ' ' . $testDb . ' 2>&1';
+                $cmd = $catCmd . ' | head -c 10485760 | mysql --defaults-file=' . $cnf . ' ' . $testDb . ' 2>&1';
                 $loadRes = $ssh->run($cmd, 60);
 
                 // Tablo sayısını denetle
-                $countRes = $ssh->run('mysql --defaults-extra-file=' . $cnf . ' -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = \'' . $testDb . '\'" 2>&1', 10);
+                $countRes = $ssh->run('mysql --defaults-file=' . $cnf . ' -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = \'' . $testDb . '\'" 2>&1', 10);
                 $tableCount = (int) trim($countRes['out']);
 
                 $details['tables_count'] = $tableCount;
@@ -1341,7 +1341,7 @@ final class Operations
             } finally {
                 // KESİNLİKLE YALNIZCA m2restore_test_ önekli test veritabanı temizlenir
                 if (self::isSafeRestoreDatabaseName($testDb)) {
-                    $ssh->run('mysql --defaults-extra-file=' . $cnf . ' -e "DROP DATABASE IF EXISTS \`' . $testDb . '\`" 2>&1', 15);
+                    $ssh->run('mysql --defaults-file=' . $cnf . ' -e "DROP DATABASE IF EXISTS \`' . $testDb . '\`" 2>&1', 15);
                 }
             }
         } else {
@@ -1384,7 +1384,7 @@ final class Operations
             $mysql = Mysql::prepare($ssh, $actor);
             $cnfFile = Ssh::q($mysql['file']);
             $catCmd = str_ends_with($real, '.gz') ? 'zcat ' . Ssh::q($real) : 'cat ' . Ssh::q($real);
-            $cmd = $catCmd . ' | mysql --defaults-extra-file=' . $cnfFile . ' 2>&1';
+            $cmd = $catCmd . ' | mysql --defaults-file=' . $cnfFile . ' 2>&1';
             $res = $ssh->run($cmd, 300);
         } else {
             // tar.gz backup

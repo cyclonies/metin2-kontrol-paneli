@@ -249,8 +249,8 @@ echo "== Sistem ayarları (/etc, /usr/local/etc)"; tar -czf "\$d/etc.tgz" -C / e
 echo "== Oyun klasörü ($root)"; tar -czf "\$d/game.tgz" --exclude '*.core' --exclude 'syslog' --exclude 'syserr' -C / \$(echo $rq | sed 's#^/##') || { echo "Oyun klasörü yedeklenemedi"; echo "@@FAIL yedek 1"; exit 1; }
 if [ -n "$dbq" ] && [ -f $cnfq ]; then
   echo "== Veritabanları: $dbq"
-  mysqldump --defaults-extra-file=$cnfq --single-transaction --routines --events --databases $dbq > "\$d/databases.sql" 2> "\$d/mysqldump.err" \\
-    || mysqldump --defaults-extra-file=$cnfq --single-transaction --databases $dbq > "\$d/databases.sql" 2> "\$d/mysqldump.err" \\
+  mysqldump --defaults-file=$cnfq --single-transaction --routines --events --databases $dbq > "\$d/databases.sql" 2> "\$d/mysqldump.err" \\
+    || mysqldump --defaults-file=$cnfq --single-transaction --databases $dbq > "\$d/databases.sql" 2> "\$d/mysqldump.err" \\
     || { cat "\$d/mysqldump.err"; echo "Veritabanı yedeği alınamadı"; echo "@@FAIL yedek 1"; exit 1; }
   gzip -f "\$d/databases.sql"; rm -f "\$d/mysqldump.err"
 else
@@ -411,7 +411,7 @@ SH;
             $s('Verileri geri yükle', 'gzip -dc ' . Ssh::q($dump) . ' | mysql -u root', 'Oyun veritabanları yeni sürüme aktarılır.', 'high');
         }
         $s('Oyun kullanıcısını oluştur', "mysql -u root < $prep/users.sql", 'db/conf.txt’deki kullanıcı ve şifre (dosyadan okunur, ekranda görünmez).', 'medium');
-        $s('Kontrol', 'mysql --defaults-extra-file=' . Ssh::q($login['file']) . ' -e "SHOW DATABASES; SELECT VERSION();"', 'Oyun veritabanları ve yeni sürüm görünmeli.');
+        $s('Kontrol', 'mysql --defaults-file=' . Ssh::q($login['file']) . ' -e "SHOW DATABASES; SELECT VERSION();"', 'Oyun veritabanları ve yeni sürüm görünmeli.');
         $s('Oyunu başlat', Profile::get('start', $p), 'Kanallar açılınca syserr’de “mysql” hatası olmamalı (Loglar).', 'low');
         $s('MySQL root şifresi koy (önerilir)', "mysql -u root -e \"ALTER USER 'root'@'localhost' IDENTIFIED BY 'BURAYA-GUCLU-SIFRE';\"", 'Yeni kurulumda root şifresizdir. Komutu terminale yazdıktan sonra şifreyi değiştirip Enter’a basın.', 'medium');
         Audit::log('system.db_plan', $actor, ($old ?? '-') . ' → ' . $target);

@@ -2583,7 +2583,7 @@ Status.acting = true;
       if (!cmd.match(MYSQL_RE)) return cmd;
       try {
         mysqlLogin ??= await Api.post('terminal/mysql', {});
-        return cmd.replace(MYSQL_RE, (_, bin) => `${bin} --defaults-extra-file=${mysqlLogin.file}`);
+        return cmd.replace(MYSQL_RE, (_, bin) => `${bin} --defaults-file=${mysqlLogin.file}`);
       } catch (e) {
         toast(`${e.message} Komut şifre soracak: MySQL root şifresini terminale yazıp Enter’a basın (yazarken görünmez).`, { type: 'warning', title: 'MySQL şifresi', timeout: 9000 });
         return cmd;
