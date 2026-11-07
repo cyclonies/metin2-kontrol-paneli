@@ -267,17 +267,56 @@ final class AutoPack
 
         $stagingDir = Config::storage(self::STAGING_DIR);
         $extracted = 0;
+
+        // Ortak üst klasör tespiti (kullanıcı örneğin "Client" veya "Anka2" klasörünü tümden ziplediyse
+        // "Client/pack/..." yerine doğrudan "pack/..." olarak kök staging'e açalım)
+        $rawNames = [];
         for ($i = 0; $i < $zip->numFiles; $i++) {
-            $name = $zip->getNameIndex($i);
+            $n = str_replace('\\', '/', $zip->getNameIndex($i));
+            if (!str_contains($n, '..') && !str_starts_with($n, '/')) {
+                $rawNames[] = $n;
+            }
+        }
+
+        $prefixToStrip = '';
+        if (!empty($rawNames)) {
+            $first = ltrim($rawNames[0], '/');
+            $slashPos = strpos($first, '/');
+            if ($slashPos !== false) {
+                $candidate = substr($first, 0, $slashPos + 1);
+                $reserved = ['pack/', 'lib/', 'miles/', 'd3d9/', 'mark/', 'upload/', 'screenshot/'];
+                if (!in_array(strtolower($candidate), $reserved, true)) {
+                    $allMatch = true;
+                    foreach ($rawNames as $rn) {
+                        if (!str_starts_with(ltrim($rn, '/'), $candidate)) {
+                            $allMatch = false;
+                            break;
+                        }
+                    }
+                    if ($allMatch) {
+                        $prefixToStrip = $candidate;
+                    }
+                }
+            }
+        }
+
+        for ($i = 0; $i < $zip->numFiles; $i++) {
+            $origName = $zip->getNameIndex($i);
+            $name = str_replace('\\', '/', $origName);
             // ZipSlip güvenlik koruması
-            if (str_contains($name, '..') || str_starts_with($name, '/') || str_starts_with($name, '\\')) {
+            if (str_contains($name, '..') || str_starts_with($name, '/')) {
                 continue;
             }
-            if (str_ends_with($name, '/')) {
-                @mkdir($stagingDir . '/' . $name, 0755, true);
+            if ($prefixToStrip !== '' && str_starts_with($name, $prefixToStrip)) {
+                $name = substr($name, strlen($prefixToStrip));
+            }
+            if ($name === '' || str_ends_with($name, '/')) {
+                if ($name !== '') {
+                    @mkdir($stagingDir . '/' . $name, 0755, true);
+                }
                 continue;
             }
-            $stream = $zip->getStream($name);
+            $stream = $zip->getStream($origName);
             if ($stream) {
                 $targetFile = $stagingDir . '/' . $name;
                 @mkdir(dirname($targetFile), 0755, true);
@@ -309,7 +348,7 @@ final class AutoPack
             $msg = $targetDir !== ''
                 ? "Belirtilen Metin2 Client klasörü bulunamadı: '{$targetDir}'."
                 : "Metin2 Client yolu henüz ayarlanmamış.";
-            throw new RuntimeException("{$msg} Lütfen 'Patcher Yapılandırması' sekmesinden geçerli Metin2 Client dizinini kaydedin.");
+            throw new RuntimeException("{$msg} Uzak sunucu (Linux) ortamında yerel Windows bilgisayarındaki dizinlere doğrudan erişilemez. Lütfen güncellenen dosyalarınızı veya pack klasörünüzü 'Zip Yükle' butonuyla yükleyin; dosyalar doğrudan Staging'e açılacaktır.");
         }
 
         $stagingDir = Config::storage(self::STAGING_DIR);
