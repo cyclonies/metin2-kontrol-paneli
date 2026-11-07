@@ -2,6 +2,18 @@
 
 Sürüm notlarının tamamı `docs/releases/` altında ve GitHub Releases sayfasında tutulur.
 
+## [1.4.3] — Yayın klasörü panelden seçiliyor
+
+`autopack_public_dir` ayarının arayüzde alanı yoktu; paketler web'e kapalı dizinde kalıyordu.
+Alan ve **Klasörü bul** düğmesi eklendi: panel kendi mutlak yolundan komşu alan adı
+klasörlerini tarayıp yazılabilirlik ve içerik ipuçlarıyla listeliyor, tek tıkla seçiliyor.
+Yani docroot'u bulmak için SSH veya `plesk bin` erişimi gerekmiyor. Panelin kendi dizini,
+sistem dizinleri ve panel `storage/`'ı seçilemiyor.
+
+Yeni uç: `GET autopack/docroot-candidates`. `POST autopack/settings` artık `public_dir` alıyor.
+
+Ayrıntılar: [`docs/releases/v1.4.3.md`](docs/releases/v1.4.3.md)
+
 ## [1.4.2] — Güncelleyici hatası ve eksik dağıtım paketleri
 
 Panelden güncelleme "Beklenmeyen bir sunucu hatası" veriyordu. İki sorun üst üste binmişti:
@@ -13,9 +25,6 @@ Panelden güncelleme "Beklenmeyen bir sunucu hatası" veriyordu. İki sorun üst
   yalnızca genel bir sunucu hatası görüyordu. Güncelleme ve geri alma uçları hatayı gösteriyor.
 - İş akışı `generate_release_notes: true` ile elle yazılmış notların üstüne yazabiliyordu;
   artık `docs/releases/<etiket>.md` varsa release gövdesi ondan geliyor.
-- Yayın klasörü (`autopack_public_dir`) ayarının arayüzde alanı yoktu. Alan ve "Klasörü bul"
-  düğmesi eklendi: panel kendi mutlak yolundan komşu alan adı klasörlerini listeliyor, yani
-  docroot'u bulmak için SSH veya Plesk komut satırı gerekmiyor.
 
 Ayrıntılar: [`docs/releases/v1.4.2.md`](docs/releases/v1.4.2.md)
 
