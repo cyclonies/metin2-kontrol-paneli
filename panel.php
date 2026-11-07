@@ -1393,8 +1393,8 @@ $e = [Page::class, 'e'];
           <div class="card" style="padding:16px;">
             <div style="font-size:12px;color:var(--muted);margin-bottom:6px;">Dağıtım URL & Config</div>
             <div style="display:flex;align-items:center;gap:6px;margin-top:2px;">
-              <code class="mono" style="font-size:12px;background:var(--surface-2);padding:2px 6px;border-radius:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:180px;" id="autopack-metric-url">/patch/</code>
-              <a href="/patch/metin2torrent.config.xml" target="_blank" class="btn btn--icon btn--sm" title="metin2torrent.config.xml aç"><i data-i="external-link"></i></a>
+              <code class="mono" style="font-size:12px;background:var(--surface-2);padding:2px 6px;border-radius:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:180px;" id="autopack-metric-url">/</code>
+              <a href="/metin2torrent.config.xml" id="autopack-metric-config-link" target="_blank" class="btn btn--icon btn--sm" title="metin2torrent.config.xml aç"><i data-i="external-link"></i></a>
             </div>
             <div class="muted sm" style="margin-top:4px;">metin2torrent.config.xml aktif</div>
           </div>
@@ -1547,7 +1547,7 @@ $e = [Page::class, 'e'];
                     <!-- Logo Row -->
                     <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:6px;padding:10px;display:flex;align-items:center;justify-content:space-between;gap:12px;">
                       <div style="display:flex;align-items:center;gap:10px;">
-                        <img id="ap-thumb-logo" src="/patch/patch/images/logo.png" style="height:32px;max-width:130px;object-fit:contain;background:#09090b;padding:2px;border-radius:4px;border:1px solid var(--border);" alt="Logo">
+                        <img id="ap-thumb-logo" src="/images/logo.png" style="height:32px;max-width:130px;object-fit:contain;background:#09090b;padding:2px;border-radius:4px;border:1px solid var(--border);" alt="Logo">
                         <div>
                           <strong style="font-size:12px;display:block;">Launcher Logosu (logo.png)</strong>
                           <span class="muted sm">Önerilen: 400 × 96 px şeffaf PNG</span>
@@ -1562,7 +1562,7 @@ $e = [Page::class, 'e'];
                     <!-- Sol Resim (sag.jpg) Row -->
                     <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:6px;padding:10px;display:flex;align-items:center;justify-content:space-between;gap:12px;">
                       <div style="display:flex;align-items:center;gap:10px;">
-                        <img id="ap-thumb-sag" src="/patch/patch/images/sag.jpg" style="height:38px;width:84px;object-fit:cover;border-radius:4px;border:1px solid var(--border);" alt="Sol Manşet">
+                        <img id="ap-thumb-sag" src="/images/sag.jpg" style="height:38px;width:84px;object-fit:cover;border-radius:4px;border:1px solid var(--border);" alt="Sol Manşet">
                         <div>
                           <strong style="font-size:12px;display:block;">Sol Geniş Vitrin (sag.jpg)</strong>
                           <span class="muted sm">Geniş Manşet: 682 × 309 px</span>
@@ -1577,7 +1577,7 @@ $e = [Page::class, 'e'];
                     <!-- Sağ Resim (sol.jpg) Row -->
                     <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:6px;padding:10px;display:flex;align-items:center;justify-content:space-between;gap:12px;">
                       <div style="display:flex;align-items:center;gap:10px;">
-                        <img id="ap-thumb-sol" src="/patch/patch/images/sol.jpg" style="height:38px;width:42px;object-fit:cover;border-radius:4px;border:1px solid var(--border);" alt="Sağ Vitrin">
+                        <img id="ap-thumb-sol" src="/images/sol.jpg" style="height:38px;width:42px;object-fit:cover;border-radius:4px;border:1px solid var(--border);" alt="Sağ Vitrin">
                         <div>
                           <strong style="font-size:12px;display:block;">Sağ Yan Vitrin (sol.jpg)</strong>
                           <span class="muted sm">Alevli Canavar: 341 × 309 px</span>
@@ -1592,7 +1592,7 @@ $e = [Page::class, 'e'];
                     <!-- Arka Plan (arka.jpg) Row -->
                     <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:6px;padding:10px;display:flex;align-items:center;justify-content:space-between;gap:12px;">
                       <div style="display:flex;align-items:center;gap:10px;">
-                        <img id="ap-thumb-arka" src="/patch/patch/images/arka.jpg" style="height:38px;width:84px;object-fit:cover;border-radius:4px;border:1px solid var(--border);" alt="Arka Plan">
+                        <img id="ap-thumb-arka" src="/images/arka.jpg" style="height:38px;width:84px;object-fit:cover;border-radius:4px;border:1px solid var(--border);" alt="Arka Plan">
                         <div>
                           <strong style="font-size:12px;display:block;">Launcher Arka Planı (arka.jpg)</strong>
                           <span class="muted sm">Savaşçı/Sura Fonu: 1188 × 548 px</span>
@@ -1749,7 +1749,7 @@ $e = [Page::class, 'e'];
               </div>
 
               <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;" class="muted sm">
-                <span>Oyuncuların launcher'ında görüntülenen gerçek sayfa: <code class="mono">/patch/patch/index.html</code></span>
+                <span>Oyuncuların launcher'ında görüntülenen gerçek sayfa: <code class="mono">/index.html</code></span>
                 <span class="mono">1202 × 702 px</span>
               </div>
             </div>
@@ -1863,7 +1863,7 @@ $e = [Page::class, 'e'];
 
             <!-- News Iframe Container (Full 594px height filling the 1202x702 frame) -->
             <div style="flex:1;width:100%;height:594px;background:#000;overflow:hidden;position:relative;">
-              <iframe id="autopack-prev-iframe" src="/patch/patch/index.html" style="width:100%;height:100%;border:none;display:block;"></iframe>
+              <iframe id="autopack-prev-iframe" src="/index.html" style="width:100%;height:100%;border:none;display:block;"></iframe>
             </div>
 
             <!-- Patcher Bottom Controls (72px) -->

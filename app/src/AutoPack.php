@@ -630,7 +630,7 @@ final class AutoPack
         return [
             'ok' => true,
             'name' => basename($dest),
-            'url' => '/patch/patch/images/' . basename($dest) . '?t=' . time(),
+            'url' => '/images/' . basename($dest) . '?t=' . time(),
         ];
     }
 
@@ -667,7 +667,7 @@ final class AutoPack
         return [
             'ok' => true,
             'name' => basename($dest),
-            'url' => '/patch/patch/images/' . basename($dest) . '?t=' . time(),
+            'url' => '/images/' . basename($dest) . '?t=' . time(),
         ];
     }
 
@@ -801,33 +801,52 @@ final class AutoPack
         overflow: hidden;
         margin: 0;
         padding: 0;
-        width: 100%;
-        height: 100%;
-        min-height: 548px;
-        background: #0c0704 url('images/arka.jpg?v={$time}') no-repeat center top;
-        background-size: cover;
+        width: 100% !important;
+        height: 100% !important;
+        min-height: 548px !important;
+        background: #0c0704;
         font-family: 'Segoe UI', Tahoma, Arial, sans-serif;
         user-select: none;
+      }
+      #bg_wrapper {
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        z-index: 0;
+        overflow: hidden;
+        background: #0c0704;
+      }
+      #bg_wrapper img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        display: block;
       }
       #content_wrapper {
         width: 1057px;
         height: 548px;
         margin: 0 auto;
         position: relative;
+        z-index: 1;
       }
       #logo_wrapper {
         padding-top: 6px;
       }
       .navi li {
-        display: inline;
+        display: inline-block;
         list-style-type: none;
         margin: 0 15px 0 0;
+        vertical-align: middle;
       }
       .navi a {
         color: #f4cc6a;
         text-decoration: none;
         font-weight: bold;
         transition: color 0.15s;
+        display: inline-block;
+        vertical-align: middle;
       }
       .navi a:hover {
         color: #fff9d5;
@@ -842,18 +861,20 @@ final class AutoPack
         font-size: 20px;
       }
       #navi_wrapper2 {
-        width: 584px;
+        width: 760px;
         float: left;
         margin-top: 4px;
+        white-space: nowrap;
       }
       #navi_wrapper2 li {
         font-size: 14px;
       }
       #navi2 img {
         position: relative;
-        top: 2px;
+        top: -1px;
         border: 0;
         vertical-align: middle;
+        margin-left: 2px;
       }
       .clearfix:after {
         content: ".";
@@ -873,10 +894,9 @@ final class AutoPack
         margin: 0 auto;
         padding: 0;
         list-style: none;
-        display: flex;
-        gap: 12px;
-        justify-content: center;
+        display: block;
         width: 1035px;
+        text-align: left;
       }
       .panel_wrapper ul li.panel {
         float: left;
@@ -889,6 +909,9 @@ final class AutoPack
         background: #0c0602;
         position: relative;
         box-shadow: 0 4px 15px rgba(0,0,0,0.8);
+      }
+      .panel_wrapper ul li.panel:first-child {
+        margin-right: 12px;
       }
       .panel_wrapper ul li.panel img {
         display: block;
@@ -925,6 +948,9 @@ final class AutoPack
     </style>
 </head>
 <body>
+    <div id="bg_wrapper">
+        <img src="images/arka.jpg?v={$time}" alt="">
+    </div>
     <div id="content_wrapper">
         <div id="logo_wrapper">
             <img src="images/logo.png?v={$time}" alt="{$serverName}" width="400" height="96">
@@ -943,8 +969,8 @@ final class AutoPack
                     <li><a href="{$wikiLink}" target="_blank">WİKİ</a></li>
                     <li><a href="{$supLink}" target="_blank">DESTEK</a></li>
                     <li><a href="{$blogLink}" target="_blank">BLOG</a></li>
-                    <li><a href="{$ytLink}" target="_blank">YOUTUBE <img src="images/you.png?v={$time}" alt="" width="15" height="15"></a></li>
-                    <li><a href="{$fbLink}" target="_blank">FACEBOOK <img src="images/face.png?v={$time}" alt="" width="15" height="15"></a></li>
+                    <li><a href="{$ytLink}" target="_blank">YOUTUBE <img src="images/you.png?v={$time}" alt="" width="16" height="10"></a></li>
+                    <li><a href="{$fbLink}" target="_blank">FACEBOOK <img src="images/face.png?v={$time}" alt="" width="14" height="14"></a></li>
                 </ul>
             </div>
         </div>
@@ -1102,7 +1128,14 @@ HTML;
      */
     public static function generateConfigXml(string $baseUrl, string $version): string
     {
-        $runPath = (string) Settings::get('autopack_run_path', 'metin2client.bin');
+        $runPath = trim((string) Settings::get('autopack_run_path', 'metin2client.bin'));
+        if ($runPath === '') {
+            $state = self::getState();
+            $runPath = trim((string) ($state['run_path'] ?? 'metin2client.bin'));
+        }
+        if ($runPath === '') {
+            $runPath = 'metin2client.bin';
+        }
         $baseUrl = rtrim($baseUrl, '/') . '/';
         return <<<XML
 <?xml version="1.0" encoding="utf-8"?>
@@ -1115,6 +1148,7 @@ XML;
     public static function saveSettings(?string $patchUrl, ?string $clientPath, ?string $runPath): array
     {
         $res = [];
+        $state = self::getState();
         if ($patchUrl !== null) {
             $cleanUrl = trim($patchUrl);
             if ($cleanUrl !== '') {
@@ -1123,29 +1157,34 @@ XML;
             try {
                 Settings::set('autopack_base_url', $cleanUrl);
             } catch (\Throwable) {}
-            $state = self::getState();
             $state['patch_url'] = $cleanUrl;
-            self::saveState($state);
             $res['patch_url'] = $cleanUrl;
-
-            if (!empty($state['active_version'])) {
-                $xml = self::generateConfigXml($cleanUrl ?: self::getBaseUrl(), (string) $state['active_version']);
-                @file_put_contents(Config::storage(self::PUBLIC_DIR . '/metin2torrent.config.xml'), $xml);
-                @file_put_contents(Config::storage(self::PUBLIC_DIR . '/patch/metin2torrent.config.xml'), $xml);
-            }
         }
         if ($clientPath !== null) {
+            $cleanClient = trim($clientPath);
             try {
-                Settings::set('autopack_client_path', trim($clientPath));
+                Settings::set('autopack_client_path', $cleanClient);
             } catch (\Throwable) {}
-            $res['client_path'] = trim($clientPath);
+            $state['client_path'] = $cleanClient;
+            $res['client_path'] = $cleanClient;
         }
         if ($runPath !== null && trim($runPath) !== '') {
+            $cleanRun = trim($runPath);
             try {
-                Settings::set('autopack_run_path', trim($runPath));
+                Settings::set('autopack_run_path', $cleanRun);
             } catch (\Throwable) {}
-            $res['run_path'] = trim($runPath);
+            $state['run_path'] = $cleanRun;
+            $res['run_path'] = $cleanRun;
         }
+        self::saveState($state);
+
+        if (!empty($state['active_version'])) {
+            $targetUrl = !empty($state['patch_url']) ? $state['patch_url'] : self::getBaseUrl();
+            $xml = self::generateConfigXml($targetUrl, (string) $state['active_version']);
+            @file_put_contents(Config::storage(self::PUBLIC_DIR . '/metin2torrent.config.xml'), $xml);
+            @file_put_contents(Config::storage(self::PUBLIC_DIR . '/patch/metin2torrent.config.xml'), $xml);
+        }
+
         return $res;
     }
 
@@ -1162,8 +1201,14 @@ XML;
         $baseUrl = self::getBaseUrl();
         $runPath = 'metin2client.bin';
         try {
-            $runPath = (string) Settings::get('autopack_run_path', 'metin2client.bin');
+            $runPath = trim((string) Settings::get('autopack_run_path', ''));
         } catch (\Throwable) {}
+        if ($runPath === '') {
+            $runPath = trim((string) ($state['run_path'] ?? 'metin2client.bin'));
+        }
+        if ($runPath === '') {
+            $runPath = 'metin2client.bin';
+        }
 
         return [
             'active_version' => $activeVer,
@@ -1194,7 +1239,7 @@ XML;
         }
         $host = $_SERVER['HTTP_HOST'] ?? 'localhost';
         $proto = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
-        return "{$proto}://{$host}/patch/";
+        return "{$proto}://{$host}/";
     }
 
     public static function getState(): array

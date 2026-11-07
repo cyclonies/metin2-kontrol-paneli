@@ -7052,7 +7052,7 @@ async loadCrashes() {
 
       $('#ap-news-refresh-iframe')?.addEventListener('click', () => {
         const frame = $('#ap-news-preview-frame');
-        if (frame) frame.src = '/patch/patch/index.html?t=' + Date.now();
+        if (frame) frame.src = '/index.html?t=' + Date.now();
       });
       $('#ap-news-add-item')?.addEventListener('click', () => this.addNewsItemRow());
 
@@ -7110,7 +7110,13 @@ async loadCrashes() {
         $('#autopack-metric-size-badge').textContent = fmtBytes(latestHist?.total_lz_bytes || 0);
       }
       if ($('#autopack-metric-url')) {
-        $('#autopack-metric-url').textContent = s.base_url || '/patch/';
+        const cleanBase = (s.base_url || '/').replace(/\/+$/, '') + '/';
+        $('#autopack-metric-url').textContent = cleanBase;
+        $('#autopack-metric-url').title = cleanBase + 'metin2torrent.config.xml';
+      }
+      if ($('#autopack-metric-config-link')) {
+        const cleanBase = (s.base_url || '/').replace(/\/+$/, '') + '/';
+        $('#autopack-metric-config-link').href = cleanBase + 'metin2torrent.config.xml';
       }
 
       this.renderSettings();
@@ -7302,7 +7308,7 @@ async loadCrashes() {
             this.loadStatus();
             // Refresh iframe
             const frame = $('#ap-news-preview-frame');
-            if (frame) frame.src = '/patch/patch/index.html?t=' + Date.now();
+            if (frame) frame.src = '/index.html?t=' + Date.now();
           }, 800);
         } else {
           toast(res.error || 'Yayınlama başarısız oldu.', { type: 'error' });
@@ -7429,10 +7435,10 @@ async loadCrashes() {
         return el.src.includes('?t=') ? el.src : `${el.src}?t=${ts}`;
       };
 
-      const logoImg = getImg('logo', '/patch/patch/images/logo.png');
-      const sagImg = getImg('sag', '/patch/patch/images/sag.jpg');
-      const solImg = getImg('sol', '/patch/patch/images/sol.jpg');
-      const arkaImg = getImg('arka', '/patch/patch/images/arka.jpg');
+      const logoImg = getImg('logo', '/images/logo.png');
+      const sagImg = getImg('sag', '/images/sag.jpg');
+      const solImg = getImg('sol', '/images/sol.jpg');
+      const arkaImg = getImg('arka', '/images/arka.jpg');
 
       // 1. MODERN CYBER-FLAME NEXTGEN SKIN (1202 x 702 px)
       if (data.skin === 'modern') {
@@ -7613,33 +7619,52 @@ async loadCrashes() {
           overflow: hidden;
           margin: 0;
           padding: 0;
-          width: 100%;
-          height: 100%;
-          min-height: 548px;
-          background: #0c0704 url('${arkaImg}') no-repeat center top;
-          background-size: cover;
+          width: 100% !important;
+          height: 100% !important;
+          min-height: 548px !important;
+          background: #0c0704;
           font-family: 'Segoe UI', Tahoma, Arial, sans-serif;
           user-select: none;
         }
-        #content_wrapper { width: 1057px; height: 548px; margin: 0 auto; position: relative; }
+        #bg_wrapper {
+          position: fixed;
+          top: 0;
+          left: 0;
+          width: 100%;
+          height: 100%;
+          z-index: 0;
+          overflow: hidden;
+          background: #0c0704;
+        }
+        #bg_wrapper img {
+          width: 100%;
+          height: 100%;
+          object-fit: cover;
+          display: block;
+        }
+        #content_wrapper { width: 1057px; height: 548px; margin: 0 auto; position: relative; z-index: 1; }
         #logo_wrapper { padding-top: 6px; }
-        .navi li { display: inline; list-style-type: none; margin: 0 15px 0 0; }
-        .navi a { color: #f4cc6a; text-decoration: none; font-weight: bold; }
+        .navi li { display: inline-block; list-style-type: none; margin: 0 15px 0 0; vertical-align: middle; }
+        .navi a { color: #f4cc6a; text-decoration: none; font-weight: bold; display: inline-block; vertical-align: middle; }
         .navi a:hover { color: #fff9d5; }
         #navi_wrapper1 { border-bottom: 1px solid #7a4e21; margin-top: 10px; width: 584px; }
         #navi_wrapper1 li { font-size: 20px; }
-        #navi_wrapper2 { width: 584px; float: left; margin-top: 4px; }
+        #navi_wrapper2 { width: 760px; float: left; margin-top: 4px; white-space: nowrap; }
         #navi_wrapper2 li { font-size: 14px; }
-        #navi2 img { position: relative; top: 2px; border: 0; vertical-align: middle; }
+        #navi2 img { position: relative; top: -1px; border: 0; vertical-align: middle; margin-left: 2px; }
         .clearfix:after { content: "."; clear: both; display: block; visibility: hidden; height: 0; }
         .panel_wrapper { position: relative; text-align: center; width: 100%; margin-top: 18px; clear: both; }
-        .panel_wrapper ul { margin: 0 auto; padding: 0; list-style: none; display: flex; gap: 12px; justify-content: center; width: 1035px; }
+        .panel_wrapper ul { margin: 0 auto; padding: 0; list-style: none; display: block; width: 1035px; text-align: left; }
         .panel_wrapper ul li.panel { float: left; display: inline-block; height: 309px; list-style-type: none; overflow: hidden; border: 1px solid #716c5a; padding: 2px; background: #0c0602; position: relative; box-shadow: 0 4px 15px rgba(0,0,0,0.8); }
+        .panel_wrapper ul li.panel:first-child { margin-right: 12px; }
         .panel_wrapper ul li.panel img { display: block; width: 100%; height: 100%; object-fit: cover; }
         .panel_wrapper .caption { background: rgba(0,0,0,0.72); bottom: 0; left: 0; right: 0; padding: 12px 18px 16px; position: absolute; height: 115px; text-align: center; box-sizing: border-box; }
         .caption h3 { text-transform: uppercase; color: #fff; font-size: 15px; margin: 0 0 6px; font-weight: 800; letter-spacing: 0.5px; text-shadow: 1px 1px 2px #000; }
         .caption p { color: #eaeaea; font-size: 12px; line-height: 1.45; margin: 0; }
       </style></head><body>
+        <div id="bg_wrapper">
+          <img src="${arkaImg}" alt="">
+        </div>
         <div id="content_wrapper">
           <div id="logo_wrapper">
             <img src="${logoImg}" alt="${sName}" width="400" height="96" style="object-fit:contain;">
@@ -7658,8 +7683,8 @@ async loadCrashes() {
                 <li><a href="${esc(lnk.wiki || '#')}" target="_blank">WİKİ</a></li>
                 <li><a href="${esc(lnk.support || '#')}" target="_blank">DESTEK</a></li>
                 <li><a href="${esc(lnk.blog || '#')}" target="_blank">BLOG</a></li>
-                <li><a href="${esc(lnk.youtube || '#')}" target="_blank">YOUTUBE <img src="/patch/patch/images/you.png" alt="" width="15" height="15"></a></li>
-                <li><a href="${esc(lnk.facebook || '#')}" target="_blank">FACEBOOK <img src="/patch/patch/images/face.png" alt="" width="15" height="15"></a></li>
+                <li><a href="${esc(lnk.youtube || '#')}" target="_blank">YOUTUBE <img src="/images/you.png" alt="" width="16" height="10"></a></li>
+                <li><a href="${esc(lnk.facebook || '#')}" target="_blank">FACEBOOK <img src="/images/face.png" alt="" width="14" height="14"></a></li>
               </ul>
             </div>
           </div>
@@ -7677,6 +7702,12 @@ async loadCrashes() {
                 <div class="caption">
                   <h3>${secondTitle}</h3>
                   <p>${secondDesc}</p>
+                </div>
+              </li>
+            </ul>
+          </div>
+        </div>
+      </body></html>`;
                 </div>
               </li>
             </ul>
@@ -7762,7 +7793,7 @@ async loadCrashes() {
             const thumb = $(`#ap-thumb-${name}`);
             if (thumb) {
               const ext = name === 'logo' ? 'png' : 'jpg';
-              thumb.src = `/patch/patch/images/${name}.${ext}?t=${ts}`;
+              thumb.src = `/images/${name}.${ext}?t=${ts}`;
             }
           });
 
@@ -7829,7 +7860,7 @@ async loadCrashes() {
     renderSettings() {
       if (!this.status) return;
       if ($('#ap-set-client-path')) $('#ap-set-client-path').value = this.status.client_path || '';
-      if ($('#ap-set-patch-url')) $('#ap-set-patch-url').value = this.status.patch_url || this.status.base_url || 'http://localhost/patch/';
+      if ($('#ap-set-patch-url')) $('#ap-set-patch-url').value = this.status.patch_url || this.status.base_url || (window.location.origin + '/');
       if ($('#ap-set-run-path')) $('#ap-set-run-path').value = this.status.run_path || 'metin2client.bin';
     },
 

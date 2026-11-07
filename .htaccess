@@ -1,30 +1,34 @@
 # Kontrol Merkezi
-# Apache kuralları
+# Apache kurallari
 Options -Indexes
 DirectoryIndex index.php
 
 <IfModule mod_rewrite.c>
     RewriteEngine On
 
-    # --- AutoPack Patcher Dağıtım Dosyaları ----------------------------------------------------
+    # --- AutoPack Patcher Dagitim Dosyalari (Kok Dizin ve /patch/) -----------------------------
+    RewriteRule ^metin2torrent\.config\.xml$ router.php [L,QSA]
+    RewriteRule ^crclist$ router.php [L,QSA]
+    RewriteRule ^([0-9]+\.[0-9]+.*)$ router.php [L,QSA]
+    RewriteRule ^(index\.html|images/.*|css/.*|kurallar(/.*)?)$ router.php [L,QSA]
     RewriteRule ^patch/(.*)$ router.php [L,QSA]
 
-    # --- Gizli klasörler ve dosyalar asla sunulmaz ---------------------------------------------
+    # --- Gizli klasorler ve dosyalar asla sunulmaz ---------------------------------------------
     RewriteRule ^(app|storage|vendor|bridge|node_modules)(/|$) - [F,L]
     RewriteRule (^|/)\.(?!well-known/) - [F,L]
 
-    # --- Arama motorları: panel hiçbir zaman taranmaz / dizine eklenmez ------------------------
+    # --- Arama motorlari: panel hicbir zaman taranmaz / dizine eklenmez ------------------------
     RewriteCond %{HTTP_USER_AGENT} (googlebot|google-inspectiontool|googleother|adsbot|mediapartners|apis-google|feedfetcher|bingbot|bingpreview|msnbot|adidxbot|slurp|duckduckbot|baiduspider|yandex|sogou|exabot|seznambot|naver|yeti|petalbot|applebot|facebookexternalhit|facebot|twitterbot|linkedinbot|ia_archiver|archive\.org_bot|semrushbot|ahrefsbot|mj12bot|dotbot|rogerbot|blexbot|bytespider|gptbot|chatgpt-user|oai-searchbot|claudebot|ccbot|perplexitybot|amazonbot|crawler|spider) [NC]
     RewriteRule ^ - [F,L]
 
-    # --- Kısa adresler (.php görünmez) -------------------------------------------------------------
-    # Panel, adreslerin bu kurallarla çalıştığını M2_PRETTY işaretinden anlar.
+    # --- Kisa adresler (.php gorunmez) -------------------------------------------------------------
+    # Panel, adreslerin bu kurallarla calistigini M2_PRETTY isaretinden anlar.
     RewriteRule ^ - [E=M2_PRETTY:1]
-    # Panelin bulunduğu klasör (alt klasöre kurulsa da doğru çalışır)
+    # Panelin bulundugu klasor (alt klasore kurulsa da dogru calisir)
     RewriteCond %{REQUEST_URI}::$1 ^(.*?/)(.*)::\2$
     RewriteRule ^(.*)$ - [E=M2_BASE:%1]
 
-    # Eski adresler → yeni adresler (yalnızca tarayıcıdan doğrudan gelen GET istekleri)
+    # Eski adresler -> yeni adresler (yalnizca tarayicidan dogrudan gelen GET istekleri)
     RewriteCond %{REQUEST_METHOD} GET
     RewriteCond %{THE_REQUEST} \s[^?\s]*/index\.php[?\s] [NC]
     RewriteRule ^index\.php$ %{ENV:M2_BASE}anasayfa [R=301,L]
@@ -41,7 +45,7 @@ DirectoryIndex index.php
     # Favicon
     RewriteRule ^favicon\.ico$ assets/img/favicon.ico [L]
 
-    # Yeni adresler → panel dosyaları (adres çubuğunda değişmez)
+    # Yeni adresler -> panel dosyalari (adres cubugunda degismez)
     RewriteRule ^anasayfa/?$ index.php [L,QSA]
     RewriteRule ^panel/?$ panel.php [L,QSA]
     RewriteRule ^kurulum/?$ install.php [L,QSA]
@@ -58,13 +62,13 @@ DirectoryIndex index.php
     Require all denied
 </FilesMatch>
 
-# Geliştirici / geçici betikler web'den asla çalıştırılamaz (betiklerin kendisi de CLI ile sınırlı).
+# Gelistirici / gecici betikler web'den asla calistirilamaz (betiklerin kendisi de CLI ile sinirli).
 <FilesMatch "^(_devcli|run_ssh|upload_file|query_db|check_seyis|tmp_.*|test_.*|debug_.*)\.php$">
     Require all denied
 </FilesMatch>
 
 <IfModule mod_headers.c>
-    # Arama motorları: hiçbir yanıt (sayfa, resim, betik, API) dizine eklenemez
+    # Arama motorlari: hicbir yanit (sayfa, resim, betik, API) dizine eklenemez
     Header always set X-Robots-Tag "noindex, nofollow, noarchive, nosnippet, noimageindex, notranslate"
     Header always set X-Content-Type-Options "nosniff"
     <FilesMatch "\.(css|js|woff2?|svg|png|webp|ico)$">

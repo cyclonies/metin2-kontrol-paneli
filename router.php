@@ -23,8 +23,13 @@ if (in_array($firstSegment, ['app', 'storage', 'vendor', 'bridge', 'node_modules
 }
 
 // AutoPack / Patcher yama dağıtımı (storage/patch/public)
-if (str_starts_with($uri, '/patch/')) {
-    $rel = substr($uri, 7);
+$isPatcherRoot = ($uri === '/metin2torrent.config.xml' || $uri === '/crclist' || $uri === '/index.html' || str_starts_with($uri, '/images/') || str_starts_with($uri, '/css/') || str_starts_with($uri, '/kurallar/') || preg_match('#^/([0-9]+\.[0-9]+.*)#', $uri));
+if (str_starts_with($uri, '/patch/') || $isPatcherRoot) {
+    if (str_starts_with($uri, '/patch/')) {
+        $rel = substr($uri, 7);
+    } else {
+        $rel = ltrim($uri, '/');
+    }
     $patchFile = __DIR__ . '/storage/patch/public/' . $rel;
     if (!is_file($patchFile) && !str_contains($rel, '..')) {
         if (str_starts_with($rel, 'patch/')) {
