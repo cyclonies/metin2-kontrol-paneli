@@ -897,16 +897,24 @@ final class Api
             }],
             'POST autopack/settings' => ['perm' => 'settings.manage', 'fn' => function (array $u) use ($in) {
                 $i = $in();
-                if ($i->has('base_url')) {
-                    Settings::set('autopack_base_url', $i->str('base_url', 0, 500, 'Yama Adresi'));
+                $patchUrl = null;
+                if ($i->has('patch_url')) {
+                    $patchUrl = $i->str('patch_url', 0, 500, 'Yama Adresi');
+                } elseif ($i->has('base_url')) {
+                    $patchUrl = $i->str('base_url', 0, 500, 'Yama Adresi');
                 }
-                if ($i->has('client_path')) {
-                    Settings::set('autopack_client_path', $i->str('client_path', 0, 500, 'Client Yolu'));
-                }
-                if ($i->has('run_path')) {
-                    Settings::set('autopack_run_path', $i->str('run_path', 1, 100, 'Çalıştırma Yolu'));
-                }
-                return ['ok' => true, 'message' => 'OtoPack ayarları kaydedildi.'];
+
+                $clientPath = $i->has('client_path') ? $i->str('client_path', 0, 500, 'Client Yolu') : null;
+                $runPath = $i->has('run_path') ? $i->str('run_path', 1, 100, 'Çalıştırma Yolu') : null;
+
+                $saved = AutoPack::saveSettings($patchUrl, $clientPath, $runPath);
+                return [
+                    'ok' => true,
+                    'message' => 'OtoPack ayarları başarıyla kaydedildi.',
+                    'settings' => $saved,
+                    'base_url' => AutoPack::getBaseUrl(),
+                    'patch_url' => AutoPack::getBaseUrl(),
+                ];
             }],
 
             'POST terminal/mysql' => ['perm' => 'terminal', 'fn' => fn(array $u) => Mysql::prepare(Ssh::connect(null, null, $u), $u)],

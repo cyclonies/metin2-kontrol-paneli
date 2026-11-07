@@ -1782,7 +1782,7 @@ $e = [Page::class, 'e'];
                 <label class="label" for="ap-set-patch-url">Yama Dağıtım URL'si (Patch Base URL)</label>
                 <div class="input-with-icon">
                   <span class="input-icon-left"><i data-i="globe"></i></span>
-                  <input class="input mono" type="text" id="ap-set-patch-url" name="patch_url" placeholder="http://localhost/patch/" value="http://localhost/patch/">
+                  <input class="input mono" type="text" id="ap-set-patch-url" name="patch_url" placeholder="https://patcher.ozantunc.com.tr/" value="">
                 </div>
                 <span class="hint">metin2torrent.config.xml içindeki <code class="mono">crcpatch_url</code> parametresine yazılır.</span>
               </div>

@@ -7794,7 +7794,7 @@ async loadCrashes() {
     renderSettings() {
       if (!this.status) return;
       if ($('#ap-set-client-path')) $('#ap-set-client-path').value = this.status.client_path || '';
-      if ($('#ap-set-patch-url')) $('#ap-set-patch-url').value = this.status.patch_url || 'http://localhost/patch/';
+      if ($('#ap-set-patch-url')) $('#ap-set-patch-url').value = this.status.patch_url || this.status.base_url || 'http://localhost/patch/';
       if ($('#ap-set-run-path')) $('#ap-set-run-path').value = this.status.run_path || 'metin2client.bin';
     },
 
@@ -7806,9 +7806,15 @@ async loadCrashes() {
       const btn = $('#ap-set-save-btn');
       await withLoading(btn, async () => {
         try {
-          const res = await Api.post('autopack/settings', { client_path, patch_url, run_path });
+          const res = await Api.post('autopack/settings', { client_path, patch_url, base_url: patch_url, run_path });
           if (res.ok) {
             toast(res.message || 'Ayarlar kaydedildi.', { type: 'success' });
+            if (this.status) {
+              this.status.patch_url = patch_url;
+              this.status.base_url = patch_url;
+              this.status.client_path = client_path;
+              this.status.run_path = run_path;
+            }
             await this.loadStatus();
           } else {
             toast(res.error || 'Ayarlar kaydedilemedi.', { type: 'error' });

@@ -121,5 +121,21 @@ final class AutoPackTest extends TestCase
         $html = file_get_contents($htmlPath);
         $this->assertStringContainsString('Kraliyet Metin2', $html);
         $this->assertStringContainsString('Büyük Turnuva Başladı', $html);
+
+        $rootHtmlPath = Config::storage(AutoPack::PUBLIC_DIR . '/index.html');
+        $this->assertTrue(is_file($rootHtmlPath), 'Root index.html de eşzamanlı olarak bulunmalıdır.');
+    }
+
+    public function testSaveSettingsAndUrlPersistence(): void
+    {
+        $this->initTestDirs();
+        $targetUrl = 'https://patcher.ozantunc.com.tr/';
+        $res = AutoPack::saveSettings($targetUrl, null, 'metin2client.bin');
+        $this->assertEquals($targetUrl, $res['patch_url']);
+
+        $this->assertEquals($targetUrl, AutoPack::getBaseUrl());
+        $status = AutoPack::getStatus();
+        $this->assertEquals($targetUrl, $status['base_url']);
+        $this->assertEquals($targetUrl, $status['patch_url']);
     }
 }

@@ -26,11 +26,26 @@ if (in_array($firstSegment, ['app', 'storage', 'vendor', 'bridge', 'node_modules
 if (str_starts_with($uri, '/patch/')) {
     $rel = substr($uri, 7);
     $patchFile = __DIR__ . '/storage/patch/public/' . $rel;
+    if (!is_file($patchFile) && !str_contains($rel, '..')) {
+        if (str_starts_with($rel, 'patch/')) {
+            $alt = __DIR__ . '/storage/patch/public/' . substr($rel, 6);
+            if (is_file($alt)) {
+                $patchFile = $alt;
+            }
+        } else {
+            $alt = __DIR__ . '/storage/patch/public/patch/' . $rel;
+            if (is_file($alt)) {
+                $patchFile = $alt;
+            }
+        }
+    }
+
     if (is_file($patchFile) && !str_contains($rel, '..')) {
         $ext = strtolower(pathinfo($patchFile, PATHINFO_EXTENSION));
         $contentType = match ($ext) {
             'xml' => 'text/xml; charset=utf-8',
             'html', 'htm' => 'text/html; charset=utf-8',
+            'css' => 'text/css; charset=utf-8',
             'lz' => 'application/octet-stream',
             'txt' => 'text/plain; charset=utf-8',
             'png' => 'image/png',

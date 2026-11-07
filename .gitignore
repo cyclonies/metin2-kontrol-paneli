@@ -35,6 +35,11 @@ storage/patch/public/0.*/
 storage/patch/history/
 storage/patch/*.json
 storage/patch/public/*.xml
+storage/patch/public/*.json
+storage/patch/public/index.html
+storage/patch/public/images/
+storage/patch/public/css/
+storage/patch/public/patch/*.xml
 storage/patch/public/patch/news_data.json
 !storage/sessions/.gitkeep
 !storage/tmp/.gitkeep

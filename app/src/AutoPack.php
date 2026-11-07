@@ -26,7 +26,11 @@ final class AutoPack
             Config::storage(self::STAGING_DIR),
             Config::storage(self::PUBLIC_DIR),
             Config::storage(self::HISTORY_DIR),
+            Config::storage(self::PUBLIC_DIR . '/images'),
+            Config::storage(self::PUBLIC_DIR . '/css'),
             Config::storage(self::PUBLIC_DIR . '/patch'),
+            Config::storage(self::PUBLIC_DIR . '/patch/images'),
+            Config::storage(self::PUBLIC_DIR . '/patch/css'),
         ];
         foreach ($dirs as $d) {
             if (!is_dir($d)) {
@@ -560,15 +564,21 @@ final class AutoPack
         }
 
         $imagesDir = Config::storage(self::PUBLIC_DIR . '/patch/images');
+        $rootImagesDir = Config::storage(self::PUBLIC_DIR . '/images');
         if (!is_dir($imagesDir)) {
             @mkdir($imagesDir, 0755, true);
+        }
+        if (!is_dir($rootImagesDir)) {
+            @mkdir($rootImagesDir, 0755, true);
         }
 
         $targetExt = in_array($clean, ['logo', 'you', 'face'], true) ? 'png' : 'jpg';
         $dest = $imagesDir . '/' . $clean . '.' . $targetExt;
+        $destRoot = $rootImagesDir . '/' . $clean . '.' . $targetExt;
         if (!move_uploaded_file($tmp, $dest)) {
             copy($tmp, $dest);
         }
+        @copy($dest, $destRoot);
 
         return [
             'ok' => true,
@@ -593,13 +603,19 @@ final class AutoPack
         }
 
         $imagesDir = Config::storage(self::PUBLIC_DIR . '/patch/images');
+        $rootImagesDir = Config::storage(self::PUBLIC_DIR . '/images');
         if (!is_dir($imagesDir)) {
             @mkdir($imagesDir, 0755, true);
+        }
+        if (!is_dir($rootImagesDir)) {
+            @mkdir($rootImagesDir, 0755, true);
         }
 
         $targetExt = in_array($clean, ['logo', 'you', 'face'], true) ? 'png' : 'jpg';
         $dest = $imagesDir . '/' . $clean . '.' . $targetExt;
+        $destRoot = $rootImagesDir . '/' . $clean . '.' . $targetExt;
         file_put_contents($dest, $binary);
+        @file_put_contents($destRoot, $binary);
 
         return [
             'ok' => true,
@@ -652,9 +668,20 @@ final class AutoPack
     {
         self::initDirectories();
         $publicDir = Config::storage(self::PUBLIC_DIR . '/patch');
-        file_put_contents($publicDir . '/news_data.json', json_encode($newsData, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
+        $rootDir = Config::storage(self::PUBLIC_DIR);
+        $json = json_encode($newsData, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
+
+        @file_put_contents($publicDir . '/news_data.json', $json);
+        @file_put_contents($rootDir . '/news_data.json', $json);
 
         $html = self::renderNewsHtml($newsData);
+        @file_put_contents($rootDir . '/index.html', $html);
+
+        // css/style.css dosyasını da root css/ altına senkronize et
+        if (is_file($publicDir . '/css/style.css') && !is_file($rootDir . '/css/style.css')) {
+            @copy($publicDir . '/css/style.css', $rootDir . '/css/style.css');
+        }
+
         return file_put_contents($publicDir . '/index.html', $html) !== false;
     }
 
@@ -715,6 +742,7 @@ final class AutoPack
 <!DOCTYPE html>
 <html lang="tr" dir="ltr">
 <head>
+    <meta http-equiv="X-UA-Compatible" content="IE=edge">
     <meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -727,8 +755,10 @@ final class AutoPack
         margin: 0;
         padding: 0;
         width: 100%;
-        height: 100vh;
-        background: #000 url('images/arka.jpg?v={$time}') no-repeat center top;
+        height: 100%;
+        min-height: 548px;
+        background: #0c0704 url('images/arka.jpg?v={$time}') no-repeat center top;
+        background-size: cover;
         font-family: 'Segoe UI', Tahoma, Arial, sans-serif;
         user-select: none;
       }
@@ -774,7 +804,7 @@ final class AutoPack
       }
       #navi2 img {
         position: relative;
-        top: 3px;
+        top: 2px;
         border: 0;
         vertical-align: middle;
       }
@@ -789,17 +819,21 @@ final class AutoPack
         position: relative;
         text-align: center;
         width: 100%;
-        margin-top: 20px;
+        margin-top: 18px;
+        clear: both;
       }
       .panel_wrapper ul {
-        margin: 0;
+        margin: 0 auto;
         padding: 0;
         list-style: none;
         display: flex;
         gap: 12px;
         justify-content: center;
+        width: 1035px;
       }
       .panel_wrapper ul li.panel {
+        float: left;
+        display: inline-block;
         height: 309px;
         list-style-type: none;
         overflow: hidden;
@@ -811,6 +845,8 @@ final class AutoPack
       }
       .panel_wrapper ul li.panel img {
         display: block;
+        width: 100%;
+        height: 100%;
         object-fit: cover;
       }
       .panel_wrapper .caption {
@@ -860,8 +896,8 @@ final class AutoPack
                     <li><a href="{$wikiLink}" target="_blank">WİKİ</a></li>
                     <li><a href="{$supLink}" target="_blank">DESTEK</a></li>
                     <li><a href="{$blogLink}" target="_blank">BLOG</a></li>
-                    <li><a href="{$ytLink}" target="_blank">YOUTUBE <img src="images/you.png?v={$time}" alt="YOUTUBE" width="15" height="15"></a></li>
-                    <li><a href="{$fbLink}" target="_blank">FACEBOOK <img src="images/face.png?v={$time}" alt="FACEBOOK" width="15" height="15"></a></li>
+                    <li><a href="{$ytLink}" target="_blank">YOUTUBE <img src="images/you.png?v={$time}" alt="" width="15" height="15"></a></li>
+                    <li><a href="{$fbLink}" target="_blank">FACEBOOK <img src="images/face.png?v={$time}" alt="" width="15" height="15"></a></li>
                 </ul>
             </div>
         </div>
@@ -1029,6 +1065,43 @@ HTML;
 XML;
     }
 
+    public static function saveSettings(?string $patchUrl, ?string $clientPath, ?string $runPath): array
+    {
+        $res = [];
+        if ($patchUrl !== null) {
+            $cleanUrl = trim($patchUrl);
+            if ($cleanUrl !== '') {
+                $cleanUrl = rtrim($cleanUrl, '/') . '/';
+            }
+            try {
+                Settings::set('autopack_base_url', $cleanUrl);
+            } catch (\Throwable) {}
+            $state = self::getState();
+            $state['patch_url'] = $cleanUrl;
+            self::saveState($state);
+            $res['patch_url'] = $cleanUrl;
+
+            if (!empty($state['active_version'])) {
+                $xml = self::generateConfigXml($cleanUrl ?: self::getBaseUrl(), (string) $state['active_version']);
+                @file_put_contents(Config::storage(self::PUBLIC_DIR . '/metin2torrent.config.xml'), $xml);
+                @file_put_contents(Config::storage(self::PUBLIC_DIR . '/patch/metin2torrent.config.xml'), $xml);
+            }
+        }
+        if ($clientPath !== null) {
+            try {
+                Settings::set('autopack_client_path', trim($clientPath));
+            } catch (\Throwable) {}
+            $res['client_path'] = trim($clientPath);
+        }
+        if ($runPath !== null && trim($runPath) !== '') {
+            try {
+                Settings::set('autopack_run_path', trim($runPath));
+            } catch (\Throwable) {}
+            $res['run_path'] = trim($runPath);
+        }
+        return $res;
+    }
+
     /**
      * AutoPack durumunu ve panelde gösterilecek metrikleri döner.
      */
@@ -1039,12 +1112,19 @@ XML;
         $scan = self::scanStaging();
         $activeVer = (string) ($state['active_version'] ?? 'Henüz Yok');
         $clientPath = self::getClientPath();
+        $baseUrl = self::getBaseUrl();
+        $runPath = 'metin2client.bin';
+        try {
+            $runPath = (string) Settings::get('autopack_run_path', 'metin2client.bin');
+        } catch (\Throwable) {}
 
         return [
             'active_version' => $activeVer,
             'last_published_at' => $state['last_published_at'] ?? 0,
             'last_published_fmt' => !empty($state['last_published_at']) ? date('d/m/Y H:i', (int) $state['last_published_at']) : 'Hiç yayınlanmadı',
-            'base_url' => self::getBaseUrl(),
+            'base_url' => $baseUrl,
+            'patch_url' => $baseUrl,
+            'run_path' => $runPath,
             'client_path' => $clientPath,
             'client_path_exists' => is_dir($clientPath),
             'bin_available' => is_file(self::getBinPath()),
@@ -1055,22 +1135,22 @@ XML;
 
     public static function getBaseUrl(): string
     {
-        $state = self::getState();
-        if (!empty($state['patch_url'])) {
-            return rtrim((string) $state['patch_url'], '/') . '/';
-        }
         try {
             $url = (string) Settings::get('autopack_base_url');
             if ($url !== '') {
                 return rtrim($url, '/') . '/';
             }
         } catch (\Throwable) {}
+        $state = self::getState();
+        if (!empty($state['patch_url'])) {
+            return rtrim((string) $state['patch_url'], '/') . '/';
+        }
         $host = $_SERVER['HTTP_HOST'] ?? 'localhost';
         $proto = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
         return "{$proto}://{$host}/patch/";
     }
 
-    private static function getState(): array
+    public static function getState(): array
     {
         $file = Config::storage(self::STATE_FILE);
         if (is_file($file)) {
@@ -1082,7 +1162,7 @@ XML;
         return ['active_version' => null, 'last_published_at' => null, 'history' => []];
     }
 
-    private static function saveState(array $state): void
+    public static function saveState(array $state): void
     {
         $file = Config::storage(self::STATE_FILE);
         $dir = dirname($file);
