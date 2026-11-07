@@ -7708,12 +7708,6 @@ async loadCrashes() {
           </div>
         </div>
       </body></html>`;
-                </div>
-              </li>
-            </ul>
-          </div>
-        </div>
-      </body></html>`;
     },
 
     updateLivePreview() {
