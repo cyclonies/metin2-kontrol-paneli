@@ -7,10 +7,15 @@ DirectoryIndex index.php
     RewriteEngine On
 
     # --- AutoPack Patcher Dagitim Dosyalari (Kok Dizin ve /patch/) -----------------------------
+    RewriteCond %{REQUEST_FILENAME} !-f
     RewriteRule ^metin2torrent\.config\.xml$ router.php [L,QSA]
+    RewriteCond %{REQUEST_FILENAME} !-f
     RewriteRule ^crclist$ router.php [L,QSA]
+    RewriteCond %{REQUEST_FILENAME} !-f
     RewriteRule ^([0-9]+\.[0-9]+.*)$ router.php [L,QSA]
+    RewriteCond %{REQUEST_FILENAME} !-f
     RewriteRule ^(index\.html|images/.*|css/.*|kurallar(/.*)?)$ router.php [L,QSA]
+    RewriteCond %{REQUEST_FILENAME} !-f
     RewriteRule ^patch/(.*)$ router.php [L,QSA]
 
     # --- Gizli klasorler ve dosyalar asla sunulmaz ---------------------------------------------

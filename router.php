@@ -32,7 +32,9 @@ if (str_starts_with($uri, '/patch/') || $isPatcherRoot) {
     }
     $patchFile = __DIR__ . '/storage/patch/public/' . $rel;
     if (!is_file($patchFile) && !str_contains($rel, '..')) {
-        if (str_starts_with($rel, 'patch/')) {
+        if (is_file(__DIR__ . '/' . $rel) && !str_ends_with(strtolower($rel), '.php')) {
+            $patchFile = __DIR__ . '/' . $rel;
+        } elseif (str_starts_with($rel, 'patch/')) {
             $alt = __DIR__ . '/storage/patch/public/' . substr($rel, 6);
             if (is_file($alt)) {
                 $patchFile = $alt;
@@ -43,6 +45,18 @@ if (str_starts_with($uri, '/patch/') || $isPatcherRoot) {
                 $patchFile = $alt;
             }
         }
+    }
+    if (!is_file($patchFile) && !str_contains($rel, '..') && ($rel === 'metin2torrent.config.xml' || str_ends_with($rel, '/crclist') || $rel === 'crclist')) {
+        try {
+            require_once __DIR__ . '/app/bootstrap.php';
+            \M2\AutoPack::getStatus();
+            $pubDir = \M2\AutoPack::publicDir();
+            if (is_file($pubDir . '/' . $rel)) {
+                $patchFile = $pubDir . '/' . $rel;
+            } elseif (is_file(__DIR__ . '/storage/patch/public/' . $rel)) {
+                $patchFile = __DIR__ . '/storage/patch/public/' . $rel;
+            }
+        } catch (\Throwable) {}
     }
 
     if (is_file($patchFile) && !str_contains($rel, '..')) {

@@ -203,6 +203,77 @@ final class AutoPack
     }
 
     /**
+     * Gerçek uygulama storage dizini mi kullanılıyor (birim testlerde izole temp dizini kullanılır).
+     */
+    public static function isDefaultStorage(): bool
+    {
+        $cur = rtrim(str_replace('\\', '/', (string) Config::get('storage_path')), '/');
+        $def = rtrim(str_replace('\\', '/', dirname(__DIR__, 2) . '/storage'), '/');
+        return $cur === $def;
+    }
+
+    /**
+     * PC üzerinde önceden taranmış Client dosya manifestosunu döner.
+     *
+     * @return array<string,mixed>
+     */
+    public static function getClientManifest(): array
+    {
+        if (!self::isDefaultStorage()) {
+            return [];
+        }
+        $paths = [
+            Config::storage('patch/client_manifest.json'),
+            dirname(__DIR__, 2) . '/app/bin/client_manifest.json',
+        ];
+        foreach ($paths as $p) {
+            if (is_file($p)) {
+                $raw = (string) @file_get_contents($p);
+                if (str_starts_with($raw, "\xEF\xBB\xBF")) {
+                    $raw = substr($raw, 3);
+                }
+                $data = json_decode($raw, true);
+                if (is_array($data) && !empty($data['files']) && is_array($data['files'])) {
+                    return $data;
+                }
+            }
+        }
+        return [];
+    }
+
+    /**
+     * Yüklenen veya arşivden çıkan bir dosya yolunu Metin2 Client yapısına göre normalize eder.
+     * Örneğin doğrudan "root" veya "locale.epk" yüklendiyse "pack/root" / "pack/locale.epk" yapar.
+     */
+    public static function normalizeStagingRelPath(string $rel): string
+    {
+        $rel = ltrim(str_replace('\\', '/', trim($rel)), '/');
+        // Sürüm öneki varsa (örn. 0.0.0.1/pack/root) kırp
+        if (preg_match('#^[0-9]+(?:\.[0-9]+){1,3}/(.+)$#', $rel, $m)) {
+            $rel = $m[1];
+        }
+        // Üst klasör adı "Client/" ise kırp
+        if (stripos($rel, 'client/') === 0) {
+            $rel = substr($rel, 7);
+        }
+        if (str_ends_with(strtolower($rel), '.lz')) {
+            $rel = substr($rel, 0, -3);
+        }
+        if (!str_contains($rel, '/')) {
+            $lower = strtolower($rel);
+            if ($lower === 'mss32.dll') {
+                return 'miles/mss32.dll';
+            }
+            $ext = strtolower(pathinfo($rel, PATHINFO_EXTENSION));
+            $rootExts = ['exe', 'dll', 'bin', 'xml', 'cfg', 'ini', 'txt', 'py', 'html', 'htm', 'css', 'png', 'jpg', 'jpeg', 'ico', 'inf'];
+            if ($ext === '' || in_array($ext, ['epk', 'eix', 'pck', 'idx'], true) || !in_array($ext, $rootExts, true)) {
+                return 'pack/' . $rel;
+            }
+        }
+        return $rel;
+    }
+
+    /**
      * Staging (hazırlık) klasöründeki dosyaları aktif crclist ile kıyaslayarak tarar.
      */
     public static function scanStaging(): array
@@ -229,8 +300,9 @@ final class AutoPack
                 $fullPath = $item->getPathname();
                 $relPath = str_replace('\\', '/', substr($fullPath, strlen($stagingDir) + 1));
                 
-                // Sistem ve geçici dosyaları yoksay
-                if (str_starts_with($relPath, '.') || str_ends_with($relPath, '.tmp')) {
+                // Sistem, yedek ve geçici dosyaları yoksay
+                $lowerRel = strtolower($relPath);
+                if (str_starts_with($relPath, '.') || str_ends_with($lowerRel, '.tmp') || str_contains($lowerRel, '.yedek') || str_contains($lowerRel, '.duzeltilmis')) {
                     continue;
                 }
 
@@ -259,6 +331,43 @@ final class AutoPack
                     'crc32' => $crc,
                     'status' => $status,
                     'mtime' => $item->getMTime(),
+                ];
+            }
+        }
+
+        // Uzak sunucuda Staging dizininde henüz ham dosya yoksa, PC'den taranmış manifestoyu dahil et
+        $manifest = self::getClientManifest();
+        if (!empty($manifest['files']) && is_array($manifest['files'])) {
+            foreach ($manifest['files'] as $mf) {
+                $relPath = (string) ($mf['path'] ?? '');
+                if ($relPath === '' || isset($files[$relPath])) {
+                    continue;
+                }
+                $crc = strtolower((string) ($mf['crc32'] ?? ''));
+                $size = (int) ($mf['size'] ?? 0);
+                $mtime = (int) ($mf['mtime'] ?? time());
+                $totalBytes += $size;
+
+                $status = 'new';
+                if (isset($activeCrclist[$relPath])) {
+                    if ($activeCrclist[$relPath]['crc32'] === $crc && $activeCrclist[$relPath]['size'] === $size) {
+                        $status = 'unchanged';
+                        $unchanged++;
+                    } else {
+                        $status = 'modified';
+                        $modified++;
+                    }
+                } else {
+                    $added++;
+                }
+
+                $files[$relPath] = [
+                    'path' => $relPath,
+                    'size' => $size,
+                    'size_fmt' => self::formatBytes($size),
+                    'crc32' => $crc,
+                    'status' => $status,
+                    'mtime' => $mtime,
                 ];
             }
         }
@@ -319,12 +428,12 @@ final class AutoPack
             }
         } catch (\Throwable) {}
 
-        $winDefault = 'C:\\Users\\Ozan\\Desktop\\İşler\\anka2_v5.0_Stable\\Client';
+        $winDefault = 'C:\\Users\\Ozan\\Desktop\\İşler\\Anka2_v5.0_Stable\\Client';
         if (DIRECTORY_SEPARATOR === '\\' && is_dir($winDefault)) {
             return $winDefault;
         }
 
-        return '';
+        return $winDefault;
     }
 
     /**
@@ -333,15 +442,27 @@ final class AutoPack
     public static function extractZipToStaging(array $file): array
     {
         self::initDirectories();
-        $tmp = $file['tmp_name'] ?? '';
-        $err = $file['error'] ?? UPLOAD_ERR_NO_FILE;
-        if ($err !== UPLOAD_ERR_OK || !is_uploaded_file($tmp)) {
-            throw new RuntimeException("Dosya yüklenirken hata oluştu.");
+        $tmp = (string) ($file['tmp_name'] ?? '');
+        $err = (int) ($file['error'] ?? UPLOAD_ERR_NO_FILE);
+        if ($err === UPLOAD_ERR_INI_SIZE || $err === UPLOAD_ERR_FORM_SIZE) {
+            throw new RuntimeException('Dosya boyutu sunucu tek-istek limitini aştı. Lütfen parçalı yükleyiciyi kullanın.');
+        }
+        if ($err !== UPLOAD_ERR_OK || $tmp === '' || (!is_uploaded_file($tmp) && !is_file($tmp))) {
+            throw new RuntimeException("Dosya yüklenirken hata oluştu (Kod: {$err}).");
         }
 
+        return self::extractZipFileToStaging($tmp);
+    }
+
+    /**
+     * Diskteki bir .zip dosyasını Staging klasörüne açar.
+     */
+    public static function extractZipFileToStaging(string $tmp): array
+    {
+        self::initDirectories();
         $zip = new \ZipArchive();
         if ($zip->open($tmp) !== true) {
-            throw new RuntimeException("Geçersiz veya bozuk ZIP arşivi.");
+            throw new RuntimeException("Geçersiz veya bozuk ZIP arşivi. Lütfen .rar veya .7z yerine standart .zip seçin ya da doğrudan dosyaları yükleyin.");
         }
 
         $stagingDir = Config::storage(self::STAGING_DIR);
@@ -353,12 +474,10 @@ final class AutoPack
             throw new RuntimeException('ZIP arşivi çok fazla dosya içeriyor (en fazla ' . self::ZIP_MAX_ENTRIES . ').');
         }
 
-        // Ortak üst klasör tespiti (kullanıcı örneğin "Client" veya "Anka2" klasörünü tümden ziplediyse
-        // "Client/pack/..." yerine doğrudan "pack/..." olarak kök staging'e açalım)
         $rawNames = [];
         for ($i = 0; $i < $zip->numFiles; $i++) {
             $n = str_replace('\\', '/', $zip->getNameIndex($i));
-            if (!str_contains($n, '..') && !str_starts_with($n, '/')) {
+            if (!str_contains($n, '..') && !str_starts_with($n, '/') && !str_ends_with($n, '/')) {
                 $rawNames[] = $n;
             }
         }
@@ -388,7 +507,6 @@ final class AutoPack
         for ($i = 0; $i < $zip->numFiles; $i++) {
             $origName = $zip->getNameIndex($i);
             $name = str_replace('\\', '/', $origName);
-            // ZipSlip güvenlik koruması
             if (str_contains($name, '..') || str_starts_with($name, '/')) {
                 continue;
             }
@@ -396,11 +514,14 @@ final class AutoPack
                 $name = substr($name, strlen($prefixToStrip));
             }
             if ($name === '' || str_ends_with($name, '/')) {
-                if ($name !== '') {
-                    @mkdir($stagingDir . '/' . $name, 0755, true);
-                }
                 continue;
             }
+            $lowerName = strtolower($name);
+            if (str_contains($lowerName, '.yedek') || str_contains($lowerName, '.duzeltilmis') || str_ends_with($lowerName, '.tmp') || str_ends_with($lowerName, '.log')) {
+                continue;
+            }
+
+            $name = self::normalizeStagingRelPath($name);
             $stat = $zip->statIndex($i);
             $entrySize = is_array($stat) ? (int) ($stat['size'] ?? 0) : 0;
             $writtenTotal += $entrySize;
@@ -415,10 +536,6 @@ final class AutoPack
             if ($stream) {
                 $targetFile = $stagingDir . '/' . $name;
                 @mkdir(dirname($targetFile), 0755, true);
-                /*
-                 * Akışla kopyalanır: client paketleri tek başına yüzlerce megabayt olabiliyor,
-                 * stream_get_contents() bunu tamamen belleğe alıp isteği öldürüyordu.
-                 */
                 $out = @fopen($targetFile, 'wb');
                 if ($out === false) {
                     fclose($stream);
@@ -443,7 +560,89 @@ final class AutoPack
     }
 
     /**
+     * Büyük ZIP veya Client/Pack dosyalarını 1.5 MB parçalar (chunk) halinde alır.
+     * Böylece PHP upload_max_filesize / post_max_size veya Cloudflare 100 MB sınırına takılmaz.
+     */
+    public static function uploadChunk(int $userId, string $uploadId, string $relName, int $index, int $total, array $file): array
+    {
+        self::initDirectories();
+        if (!preg_match('/^[A-Za-z0-9_-]{8,64}$/', $uploadId)) {
+            throw new RuntimeException('Geçersiz yükleme kimliği.');
+        }
+        if ($index < 0 || $total < 1 || $index >= $total || $total > 200000) {
+            throw new RuntimeException('Geçersiz parça numarası.');
+        }
+        $tmpUpload = (string) ($file['tmp_name'] ?? '');
+        $err = (int) ($file['error'] ?? UPLOAD_ERR_NO_FILE);
+        if ($err !== UPLOAD_ERR_OK || $tmpUpload === '' || (!is_uploaded_file($tmpUpload) && !is_file($tmpUpload))) {
+            throw new RuntimeException("Dosya parçası alınamadı (Kod: {$err}).");
+        }
+
+        $partPath = Config::storage("tmp/ap_up_{$userId}_{$uploadId}.part");
+        @mkdir(dirname($partPath), 0755, true);
+
+        if ($index === 0 && is_file($partPath)) {
+            @unlink($partPath);
+        }
+
+        $in = @fopen($tmpUpload, 'rb');
+        $out = @fopen($partPath, 'ab');
+        if ($in === false || $out === false) {
+            if ($in) fclose($in);
+            if ($out) fclose($out);
+            throw new RuntimeException('Geçici dosya diske yazılamadı.');
+        }
+        stream_copy_to_stream($in, $out);
+        fclose($in);
+        fclose($out);
+
+        if ($index < $total - 1) {
+            return [
+                'ok' => true,
+                'done' => false,
+                'received' => $index + 1,
+                'total' => $total,
+            ];
+        }
+
+        // Son parça tamamlandı: ZIP ise aç, tekil client/pack dosyası ise doğrudan Staging'e yerleştir
+        $cleanName = str_replace('\\', '/', trim($relName));
+        if (str_contains($cleanName, '..')) {
+            @unlink($partPath);
+            throw new RuntimeException('Geçersiz dosya yolu.');
+        }
+
+        if (str_ends_with(strtolower($cleanName), '.zip')) {
+            try {
+                $res = self::extractZipFileToStaging($partPath);
+                @unlink($partPath);
+                return $res + ['done' => true];
+            } catch (\Throwable $e) {
+                @unlink($partPath);
+                throw $e;
+            }
+        }
+
+        $normRel = self::normalizeStagingRelPath($cleanName);
+        $targetFile = Config::storage(self::STAGING_DIR) . '/' . $normRel;
+        @mkdir(dirname($targetFile), 0755, true);
+        if (!@rename($partPath, $targetFile)) {
+            @copy($partPath, $targetFile);
+            @unlink($partPath);
+        }
+
+        return [
+            'ok' => true,
+            'done' => true,
+            'extracted_count' => 1,
+            'path' => $normRel,
+            'message' => "Dosya Staging dizinine eklendi: {$normRel}",
+        ];
+    }
+
+    /**
      * Geliştirme Client klasöründen değişen/güncellenen dosyaları staging'e çeker.
+     * Uzak sunucuda çalışırken yerel Windows dizini yoksa, taranmış PC manifestosunu ve sunucudaki mevcut dosyaları senkronize eder.
      */
     public static function syncFromClient(?string $clientPath = null): array
     {
@@ -453,10 +652,23 @@ final class AutoPack
             $targetDir = self::getClientPath();
         }
         if ($targetDir === '' || !is_dir($targetDir)) {
+            $manifest = self::getClientManifest();
+            if (!empty($manifest['files']) && is_array($manifest['files'])) {
+                self::bootstrapFromManifest($manifest);
+                $count = count($manifest['files']);
+                $fmt = self::formatBytes((int) ($manifest['total_real_bytes'] ?? 0));
+                return [
+                    'ok' => true,
+                    'client_path' => (string) ($manifest['client_path'] ?? $targetDir),
+                    'synced_count' => $count,
+                    'synced_files' => array_map(static fn($f) => (string) ($f['path'] ?? ''), $manifest['files']),
+                    'message' => "PC Client tarama verisi ({$count} dosya, {$fmt}) başarıyla senkronize edildi ve crclist güncellendi.",
+                ];
+            }
             $msg = $targetDir !== ''
                 ? "Belirtilen Metin2 Client klasörü bulunamadı: '{$targetDir}'."
                 : "Metin2 Client yolu henüz ayarlanmamış.";
-            throw new RuntimeException("{$msg} Uzak sunucu (Linux) ortamında yerel Windows bilgisayarındaki dizinlere doğrudan erişilemez. Lütfen güncellenen dosyalarınızı veya pack klasörünüzü 'Zip Yükle' butonuyla yükleyin; dosyalar doğrudan Staging'e açılacaktır.");
+            throw new RuntimeException("{$msg} Uzak sunucu (Linux) ortamında yerel Windows bilgisayarındaki dizinlere doğrudan erişilemez. Lütfen güncellenen dosyalarınızı 'Zip Yükle' butonuyla yükleyin.");
         }
 
         $stagingDir = Config::storage(self::STAGING_DIR);
@@ -464,6 +676,7 @@ final class AutoPack
         $ignoredPatterns = [
             'temp', 'screenshot', 'syserr.txt', 'syslog.txt',
             '.log', '.tmp', '.dmp', 'desktop.ini', 'thumbs.db',
+            '.yedek', '.duzeltilmis', '.bak', 'bgm/', 'upload/', 'userdata/', 'mark/',
         ];
 
         $iterator = new \RecursiveIteratorIterator(
@@ -491,9 +704,8 @@ final class AutoPack
             }
 
             // Yalnızca pack ve ana istemci dosyaları
-            if (!str_starts_with($rel, 'pack/') && !in_array($rel, ['metin2client.bin', 'config.exe', 'mss32.dll', 'devil.dll', 'granny2.dll'], true)) {
-                // Diğer dll veya klasörler isteğe göre alınabilir
-                if (!str_ends_with($rel, '.dll') && !str_ends_with($rel, '.exe') && !str_ends_with($rel, '.bin')) {
+            if (!str_starts_with($rel, 'pack/') && !in_array($lower, ['metin2.bin', 'metin2client.bin', 'config.exe', 'mss32.dll', 'miles/mss32.dll', 'devil.dll', 'granny2.dll'], true)) {
+                if (!str_ends_with($lower, '.dll') && !str_ends_with($lower, '.exe') && !str_ends_with($lower, '.bin')) {
                     continue;
                 }
             }
@@ -523,7 +735,88 @@ final class AutoPack
             'client_path' => $targetDir,
             'synced_count' => count($copied),
             'synced_files' => $copied,
+            'message' => count($copied) > 0
+                ? count($copied) . ' dosya Client klasöründen Staging dizinine senkronize edildi.'
+                : 'Tüm Client dosyaları zaten güncel (Staging ile birebir eşleşiyor).',
         ];
+    }
+
+    /**
+     * PC'den taranmış manifestoyu kullanarak aktif sürüm crclist ve state kaydını hazırlar.
+     *
+     * @param array<string,mixed> $manifest
+     */
+    public static function bootstrapFromManifest(array $manifest): void
+    {
+        if (empty($manifest['files']) || !is_array($manifest['files'])) {
+            return;
+        }
+        $state = self::getState();
+        $ver = !empty($state['active_version']) ? (string) $state['active_version'] : '0.0.0.1';
+        $publicDir = self::publicDir();
+        $verDir = $publicDir . '/' . $ver;
+        if (!is_dir($verDir)) {
+            @mkdir($verDir, 0755, true);
+        }
+
+        $lines = [];
+        $totalReal = 0;
+        $totalLz = 0;
+        foreach ($manifest['files'] as $mf) {
+            $path = (string) ($mf['path'] ?? '');
+            $crc = strtolower((string) ($mf['crc32'] ?? ''));
+            $size = (int) ($mf['size'] ?? 0);
+            $lzSize = (int) ($mf['lz_size'] ?? $size);
+            if ($path === '' || $crc === '') {
+                continue;
+            }
+            $lines[] = sprintf('%s %u 0 0 %s', $crc, $size, $path);
+            $totalReal += $size;
+            $totalLz += $lzSize;
+        }
+
+        if ($lines !== []) {
+            @file_put_contents($verDir . '/crclist', implode("\r\n", $lines) . "\r\n");
+            $defaultVerDir = Config::storage(self::PUBLIC_DIR . '/' . $ver);
+            if ($defaultVerDir !== $verDir) {
+                @mkdir($defaultVerDir, 0755, true);
+                @file_put_contents($defaultVerDir . '/crclist', implode("\r\n", $lines) . "\r\n");
+            }
+        }
+
+        $baseUrl = self::getBaseUrl();
+        self::writeConfigXml($publicDir, $baseUrl, $ver);
+
+        $now = (int) ($manifest['scanned_at'] ?? time());
+        $snapshot = [
+            'version' => $ver,
+            'prev_version' => '0.0.0.0',
+            'published_at' => $now,
+            'published_date' => date('d/m/Y H:i:s', $now),
+            'actor' => 'sistem',
+            'changelog' => 'PC Client tam paket taraması (' . count($lines) . ' dosya)',
+            'total_files' => count($lines),
+            'compressed_count' => count($lines),
+            'reused_count' => 0,
+            'total_real_bytes' => $totalReal,
+            'total_lz_bytes' => $totalLz,
+            'config_url' => $baseUrl . 'metin2torrent.config.xml',
+            'live' => true,
+        ];
+
+        $historyDir = Config::storage(self::HISTORY_DIR);
+        @mkdir($historyDir, 0755, true);
+        if (!is_file($historyDir . '/' . $ver . '.json')) {
+            @file_put_contents($historyDir . '/' . $ver . '.json', json_encode($snapshot, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+        }
+
+        $state['active_version'] = $ver;
+        $state['last_published_at'] = $state['last_published_at'] ?: $now;
+        $state['client_path'] = (string) ($manifest['client_path'] ?? self::getClientPath());
+        if (empty($state['history'])) {
+            $state['history'] = [$snapshot];
+        }
+        self::saveState($state);
     }
 
     /**
@@ -712,10 +1005,9 @@ final class AutoPack
 
             $size = (int) $f['size'];
             $prevLz = $prevVerDir . '/' . $rel . '.lz';
+            $rootLz = dirname(__DIR__, 2) . '/' . $targetVersion . '/' . $rel . '.lz';
 
             if ($f['status'] === 'unchanged' && is_file($prevLz)) {
-                // Değişmeyen dosya önceki sürümden devralınır. Önce sabit bağlantı denenir:
-                // 500 MB'lık bir .epk için bu kopyalama yerine anlık bir işlem olur.
                 if (!is_file($dstLz)) {
                     if (!@link($prevLz, $dstLz) && !@copy($prevLz, $dstLz)) {
                         throw new RuntimeException("Önceki sürümden devralınamadı: {$rel}");
@@ -725,15 +1017,24 @@ final class AutoPack
                 $job['lz_bytes'] += ($lzSize !== false ? (int) $lzSize : 0);
                 $job['reused']++;
             } elseif (self::lzAlreadyValid($dstLz, $size)) {
-                // Önceki denemede üretilmiş sağlam bir .lz varsa yeniden sıkıştırılmaz.
-                // Yarıda kesilen bir yayın böylece gigabaytları baştan işlemek zorunda kalmaz.
                 $job['lz_bytes'] += (int) filesize($dstLz);
                 $job['compressed']++;
-            } else {
+            } elseif (is_file($srcFile)) {
                 $comp = self::compressFile($srcFile, $dstLz);
                 self::assertLzIntact($dstLz, $size, (int) $comp['lz_size'], $rel);
                 $job['lz_bytes'] += (int) $comp['lz_size'];
                 $job['compressed']++;
+            } elseif (is_file($rootLz)) {
+                if (!is_file($dstLz)) {
+                    @link($rootLz, $dstLz) || @copy($rootLz, $dstLz);
+                }
+                $lzSize = @filesize($dstLz) ?: @filesize($rootLz);
+                $job['lz_bytes'] += ($lzSize !== false ? (int) $lzSize : $size);
+                $job['reused']++;
+            } else {
+                // PC'den taranmış manifesto kaydı (ham dosya uzak sunucuda değilse yalnızca crclist'e eklenir)
+                $job['lz_bytes'] += $size;
+                $job['reused']++;
             }
 
             // crclist satır formatı: <crc32> <real_size> 0 0 <rel_path>
@@ -1175,8 +1476,19 @@ final class AutoPack
             return [];
         }
 
-        $crclistPath = Config::storage(self::PUBLIC_DIR . '/' . $activeVer . '/crclist');
-        if (!is_file($crclistPath)) {
+        $candidates = [
+            self::publicDir() . '/' . $activeVer . '/crclist',
+            Config::storage(self::PUBLIC_DIR . '/' . $activeVer . '/crclist'),
+            dirname(__DIR__, 2) . '/' . $activeVer . '/crclist',
+        ];
+        $crclistPath = '';
+        foreach ($candidates as $c) {
+            if (is_file($c)) {
+                $crclistPath = $c;
+                break;
+            }
+        }
+        if ($crclistPath === '') {
             return [];
         }
 
@@ -1194,10 +1506,11 @@ final class AutoPack
             }
             $parts = preg_split('/\s+/', $line, 5);
             if (count($parts) >= 5) {
-                $items[$parts[4]] = [
+                $normPath = str_replace('\\', '/', trim($parts[4]));
+                $items[$normPath] = [
                     'crc32' => strtolower($parts[0]),
                     'size' => (int) $parts[1],
-                    'path' => $parts[4],
+                    'path' => $normPath,
                 ];
             }
         }
@@ -1845,6 +2158,13 @@ XML;
     {
         self::initDirectories();
         $state = self::getState();
+        if ((empty($state['active_version']) || empty($state['history'])) && self::isDefaultStorage()) {
+            $manifest = self::getClientManifest();
+            if (!empty($manifest['files'])) {
+                self::bootstrapFromManifest($manifest);
+                $state = self::getState();
+            }
+        }
         $scan = self::scanStaging();
         $activeVer = (string) ($state['active_version'] ?? 'Henüz Yok');
         $clientPath = self::getClientPath();

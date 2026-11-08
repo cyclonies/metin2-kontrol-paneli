@@ -9,6 +9,17 @@ use PHPUnit\Framework\TestCase;
 
 final class AutoPackTest extends TestCase
 {
+    private string $origStorage = '';
+    private string $tmpStorage = '';
+
+    public function setUp(): void
+    {
+        $this->origStorage = (string) Config::get('storage_path');
+        $this->tmpStorage = sys_get_temp_dir() . '/m2_aptest_' . bin2hex(random_bytes(6));
+        @mkdir($this->tmpStorage, 0777, true);
+        Config::set('storage_path', $this->tmpStorage);
+    }
+
     private function initTestDirs(): array
     {
         AutoPack::initDirectories();
@@ -18,42 +29,23 @@ final class AutoPackTest extends TestCase
         ];
     }
 
-    /** @var array<string,string|null> Test sırasında değiştirilen dosyaların yedeği. */
-    private array $backup = [];
-
-    /**
-     * Testler panelin gerçek storage dizinine yazar. Bu yüzden yalnızca bu testin
-     * ürettiği sürüm klasörleri ve durum dosyaları sıfırlanır; depodaki asıl launcher
-     * dosyalarına dokunulmaz ve değiştirilen dosyalar tearDown ile geri konur.
-     */
     private function isolateReleaseState(array $versions): void
     {
         AutoPack::initDirectories();
-
-        foreach ([AutoPack::STATE_FILE, AutoPack::PUBLIC_DIR . '/metin2torrent.config.xml'] as $rel) {
-            $path = Config::storage($rel);
-            $this->backup[$path] = is_file($path) ? (string) file_get_contents($path) : null;
-            @unlink($path);
-        }
-
         foreach ($versions as $v) {
             $this->purgeDir(Config::storage(AutoPack::PUBLIC_DIR . '/' . $v));
             @unlink(Config::storage(AutoPack::HISTORY_DIR . '/' . $v . '.json'));
         }
-
-        AutoPack::initDirectories();
     }
 
     public function tearDown(): void
     {
-        foreach ($this->backup as $path => $content) {
-            if ($content === null) {
-                @unlink($path);
-            } else {
-                @file_put_contents($path, $content);
-            }
+        if ($this->origStorage !== '') {
+            Config::set('storage_path', $this->origStorage);
         }
-        $this->backup = [];
+        if ($this->tmpStorage !== '' && is_dir($this->tmpStorage)) {
+            $this->purgeDir($this->tmpStorage);
+        }
     }
 
     private function purgeDir(string $dir): void

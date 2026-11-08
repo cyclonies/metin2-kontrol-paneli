@@ -1016,10 +1016,32 @@ final class Api
             }],
             'POST autopack/upload-zip' => ['perm' => 'settings.manage', 'fn' => function (array $u) {
                 if (empty($_FILES['file'])) {
-                    throw new ApiError("Lütfen bir ZIP arşivi seçin.", 400);
+                    throw new ApiError("Dosya sunucuya ulaşmadı (boyut limiti aşılmış olabilir). Lütfen tekrar deneyin.", 400);
                 }
                 try {
+                    $origName = (string) ($_FILES['file']['name'] ?? 'upload.zip');
+                    if (!str_ends_with(strtolower($origName), '.zip')) {
+                        return AutoPack::uploadChunk((int) ($u['id'] ?? 1), 'single_' . bin2hex(random_bytes(8)), $origName, 0, 1, $_FILES['file']);
+                    }
                     return AutoPack::extractZipToStaging($_FILES['file']);
+                } catch (\RuntimeException $e) {
+                    throw new ApiError($e->getMessage(), 400);
+                }
+            }],
+            'POST autopack/upload-chunk' => ['perm' => 'settings.manage', 'fn' => function (array $u) use ($in) {
+                $i = $in();
+                if (empty($_FILES['chunk'])) {
+                    throw new ApiError("Dosya parçası alınamadı.", 400);
+                }
+                try {
+                    return AutoPack::uploadChunk(
+                        (int) ($u['id'] ?? 1),
+                        $i->str('upload_id', 8, 64, 'Yükleme ID'),
+                        $i->str('name', 1, 500, 'Dosya adı'),
+                        $i->int('index', 0, 200000, 'Parça sırası'),
+                        $i->int('total', 1, 200000, 'Toplam parça'),
+                        $_FILES['chunk']
+                    );
                 } catch (\RuntimeException $e) {
                     throw new ApiError($e->getMessage(), 400);
                 }

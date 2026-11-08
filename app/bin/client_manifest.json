@@ -1,0 +1,303 @@
+{
+    "scanned_at":  1794133179,
+    "client_path":  "C:\\Users\\Ozan\\Desktop\\İşler\\Anka2_v5.0_Stable\\Client",
+    "total_files":  42,
+    "total_real_bytes":  3206968892,
+    "total_lz_bytes":  3198909272,
+    "files":  [
+                  {
+                      "path":  "config.exe",
+                      "size":  2064824,
+                      "lz_size":  1340192,
+                      "crc32":  "0f8addfe",
+                      "mtime":  1794005232
+                  },
+                  {
+                      "path":  "d3d8.dll",
+                      "size":  90112,
+                      "lz_size":  50933,
+                      "crc32":  "ea859714",
+                      "mtime":  1794005232
+                  },
+                  {
+                      "path":  "d3dx9_43.dll",
+                      "size":  1998168,
+                      "lz_size":  1152756,
+                      "crc32":  "4374aa0f",
+                      "mtime":  1794005232
+                  },
+                  {
+                      "path":  "devil.dll",
+                      "size":  269312,
+                      "lz_size":  264492,
+                      "crc32":  "90f088b8",
+                      "mtime":  1794005232
+                  },
+                  {
+                      "path":  "enbd3d9.dll",
+                      "size":  278528,
+                      "lz_size":  105042,
+                      "crc32":  "aed31395",
+                      "mtime":  1794005232
+                  },
+                  {
+                      "path":  "granny2.dll",
+                      "size":  672256,
+                      "lz_size":  393906,
+                      "crc32":  "3c8b028a",
+                      "mtime":  1794005232
+                  },
+                  {
+                      "path":  "metin2.bin",
+                      "size":  7343104,
+                      "lz_size":  3414473,
+                      "crc32":  "fccbc287",
+                      "mtime":  1794099116
+                  },
+                  {
+                      "path":  "Metin2.exe",
+                      "size":  928256,
+                      "lz_size":  462105,
+                      "crc32":  "e41d5952",
+                      "mtime":  1794005232
+                  },
+                  {
+                      "path":  "Metin2Release.exe",
+                      "size":  7343104,
+                      "lz_size":  3414473,
+                      "crc32":  "fccbc287",
+                      "mtime":  1794099116
+                  },
+                  {
+                      "path":  "miles/mss32.dll",
+                      "size":  349696,
+                      "lz_size":  195757,
+                      "crc32":  "6c5812e3",
+                      "mtime":  1794005232
+                  },
+                  {
+                      "path":  "msvcp140.dll",
+                      "size":  454128,
+                      "lz_size":  206091,
+                      "crc32":  "5b9f9ece",
+                      "mtime":  1794005232
+                  },
+                  {
+                      "path":  "pack/best_system",
+                      "size":  31048894,
+                      "lz_size":  30808046,
+                      "crc32":  "64aa6175",
+                      "mtime":  1794098391
+                  },
+                  {
+                      "path":  "pack/bgm",
+                      "size":  19878728,
+                      "lz_size":  19957039,
+                      "crc32":  "84a332c0",
+                      "mtime":  1794098405
+                  },
+                  {
+                      "path":  "pack/effect",
+                      "size":  37791439,
+                      "lz_size":  37443985,
+                      "crc32":  "52e54f90",
+                      "mtime":  1794098376
+                  },
+                  {
+                      "path":  "pack/etc",
+                      "size":  167767250,
+                      "lz_size":  167164608,
+                      "crc32":  "ae162bde",
+                      "mtime":  1794098238
+                  },
+                  {
+                      "path":  "pack/guild",
+                      "size":  6494036,
+                      "lz_size":  6509387,
+                      "crc32":  "50abc758",
+                      "mtime":  1794098404
+                  },
+                  {
+                      "path":  "pack/icon",
+                      "size":  26851382,
+                      "lz_size":  25688457,
+                      "crc32":  "e6e9d03d",
+                      "mtime":  1794098325
+                  },
+                  {
+                      "path":  "pack/item",
+                      "size":  39160170,
+                      "lz_size":  38998711,
+                      "crc32":  "531b6840",
+                      "mtime":  1794098384
+                  },
+                  {
+                      "path":  "pack/locale",
+                      "size":  15553680,
+                      "lz_size":  15430951,
+                      "crc32":  "9447d41d",
+                      "mtime":  1794098401
+                  },
+                  {
+                      "path":  "pack/maps",
+                      "size":  111043937,
+                      "lz_size":  110823990,
+                      "crc32":  "af64d85c",
+                      "mtime":  1794101990
+                  },
+                  {
+                      "path":  "pack/monster",
+                      "size":  97651986,
+                      "lz_size":  97893535,
+                      "crc32":  "81aa2f92",
+                      "mtime":  1794098355
+                  },
+                  {
+                      "path":  "pack/monster2",
+                      "size":  336701641,
+                      "lz_size":  337689344,
+                      "crc32":  "0a2a3807",
+                      "mtime":  1794132774
+                  },
+                  {
+                      "path":  "pack/npc",
+                      "size":  92618199,
+                      "lz_size":  92899481,
+                      "crc32":  "ad18a169",
+                      "mtime":  1794098381
+                  },
+                  {
+                      "path":  "pack/npc_mount",
+                      "size":  23566047,
+                      "lz_size":  23619186,
+                      "crc32":  "c834956c",
+                      "mtime":  1794098399
+                  },
+                  {
+                      "path":  "pack/npc_pet",
+                      "size":  31493494,
+                      "lz_size":  31567353,
+                      "crc32":  "9cfe6c21",
+                      "mtime":  1794098387
+                  },
+                  {
+                      "path":  "pack/npc2",
+                      "size":  44048021,
+                      "lz_size":  44183040,
+                      "crc32":  "8682e0bd",
+                      "mtime":  1794098386
+                  },
+                  {
+                      "path":  "pack/others",
+                      "size":  94375150,
+                      "lz_size":  94240392,
+                      "crc32":  "c491c356",
+                      "mtime":  1794005232
+                  },
+                  {
+                      "path":  "pack/outdoor",
+                      "size":  50425144,
+                      "lz_size":  50326796,
+                      "crc32":  "868f0db9",
+                      "mtime":  1794005232
+                  },
+                  {
+                      "path":  "pack/patch_dungeon_new",
+                      "size":  95430532,
+                      "lz_size":  95744661,
+                      "crc32":  "d4e10577",
+                      "mtime":  1794098372
+                  },
+                  {
+                      "path":  "pack/pc",
+                      "size":  483743078,
+                      "lz_size":  484950173,
+                      "crc32":  "309bc7e4",
+                      "mtime":  1794098312
+                  },
+                  {
+                      "path":  "pack/pc2",
+                      "size":  472706943,
+                      "lz_size":  474079177,
+                      "crc32":  "6acd55bb",
+                      "mtime":  1794098347
+                  },
+                  {
+                      "path":  "pack/property",
+                      "size":  15796398,
+                      "lz_size":  15552429,
+                      "crc32":  "554456af",
+                      "mtime":  1794098659
+                  },
+                  {
+                      "path":  "pack/root",
+                      "size":  3801736,
+                      "lz_size":  3713778,
+                      "crc32":  "966460e2",
+                      "mtime":  1794100319
+                  },
+                  {
+                      "path":  "pack/season",
+                      "size":  42148359,
+                      "lz_size":  42189082,
+                      "crc32":  "4ea74006",
+                      "mtime":  1794098366
+                  },
+                  {
+                      "path":  "pack/sound",
+                      "size":  98390199,
+                      "lz_size":  98188696,
+                      "crc32":  "edd5dc90",
+                      "mtime":  1794098278
+                  },
+                  {
+                      "path":  "pack/terrainmaps",
+                      "size":  243926658,
+                      "lz_size":  244805967,
+                      "crc32":  "bdf334a3",
+                      "mtime":  1794098398
+                  },
+                  {
+                      "path":  "pack/textureset",
+                      "size":  104116,
+                      "lz_size":  49507,
+                      "crc32":  "5915d69a",
+                      "mtime":  1794098404
+                  },
+                  {
+                      "path":  "pack/tree",
+                      "size":  39111499,
+                      "lz_size":  39235016,
+                      "crc32":  "a839f275",
+                      "mtime":  1794098403
+                  },
+                  {
+                      "path":  "pack/zone",
+                      "size":  460820332,
+                      "lz_size":  462365865,
+                      "crc32":  "8faa325d",
+                      "mtime":  1794098256
+                  },
+                  {
+                      "path":  "python27.dll",
+                      "size":  845868,
+                      "lz_size":  833172,
+                      "crc32":  "aa333323",
+                      "mtime":  1794005234
+                  },
+                  {
+                      "path":  "SpeedTreeRT.dll",
+                      "size":  1806336,
+                      "lz_size":  905186,
+                      "crc32":  "943eabf3",
+                      "mtime":  1794005234
+                  },
+                  {
+                      "path":  "vcruntime140.dll",
+                      "size":  76152,
+                      "lz_size":  52042,
+                      "crc32":  "b98d3153",
+                      "mtime":  1794005234
+                  }
+              ]
+}

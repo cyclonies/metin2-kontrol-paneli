@@ -7489,23 +7489,54 @@ async loadCrashes() {
     },
 
     async uploadZip(e) {
-      const file = e.target.files?.[0];
-      if (!file) return;
-      const formData = new FormData();
-      formData.append('file', file);
+      const files = Array.from(e.target.files || []);
+      if (!files.length) return;
       const lbl = $('#autopack-btn-upload-zip-lbl');
+      const span = lbl?.querySelector('span');
+      const origText = span ? span.textContent : 'Zip / Dosya Yükle';
+      const CHUNK_SIZE = 1536 * 1024; // 1.5 MB dilimler (PHP 2M upload_max_filesize ve Cloudflare 100M sınırını aşar)
+
       await withLoading(lbl, async () => {
         try {
-          const res = await Api.upload('autopack/upload-zip', formData);
-          if (res.ok) {
-            toast(res.message || 'ZIP arşivi Staging dizinine açıldı.', { type: 'success' });
-            await this.loadStatus();
-          } else {
-            toast(res.error || 'ZIP yüklenemedi.', { type: 'error' });
+          let totalBytes = files.reduce((acc, f) => acc + (f.size || 0), 0);
+          let sentBytes = 0;
+          let lastMsg = '';
+
+          for (const file of files) {
+            const totalChunks = Math.max(1, Math.ceil(file.size / CHUNK_SIZE));
+            const uploadId = 'ap_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 10);
+            const relName = file.webkitRelativePath || file.name;
+
+            for (let idx = 0; idx < totalChunks; idx++) {
+              const start = idx * CHUNK_SIZE;
+              const end = Math.min(file.size, start + CHUNK_SIZE);
+              const blob = file.slice(start, end);
+
+              const fd = new FormData();
+              fd.append('upload_id', uploadId);
+              fd.append('name', relName);
+              fd.append('index', String(idx));
+              fd.append('total', String(totalChunks));
+              fd.append('chunk', blob, file.name);
+
+              const res = await Api.upload('autopack/upload-chunk', fd, (loaded) => {
+                if (span && totalBytes > 0) {
+                  const pct = Math.min(99, Math.floor(((sentBytes + loaded) / totalBytes) * 100));
+                  span.textContent = `%${pct} Yükleniyor…`;
+                }
+              });
+
+              sentBytes += (end - start);
+              if (res?.message) lastMsg = res.message;
+            }
           }
+
+          toast(lastMsg || `${files.length} dosya başarıyla Staging dizinine eklendi.`, { type: 'success' });
+          await this.loadStatus();
         } catch (err) {
-          fail(err, 'ZIP Yükleme Hatası');
+          fail(err, 'Dosya / ZIP Yükleme Hatası');
         } finally {
+          if (span) span.textContent = origText;
           e.target.value = '';
         }
       });

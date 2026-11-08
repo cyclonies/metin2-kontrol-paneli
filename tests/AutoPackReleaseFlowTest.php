@@ -27,19 +27,31 @@ final class AutoPackReleaseFlowTest extends TestCase
         . '</torrent_config>' . "\n";
 
     private string $dir = '';
+    private string $origStorage = '';
 
     public function setUp(): void
     {
+        $this->origStorage = (string) \M2\Config::get('storage_path');
         $this->dir = sys_get_temp_dir() . '/m2ap_' . bin2hex(random_bytes(6));
         mkdir($this->dir, 0777, true);
+        \M2\Config::set('storage_path', $this->dir . '/storage');
     }
 
     public function tearDown(): void
     {
+        if ($this->origStorage !== '') {
+            \M2\Config::set('storage_path', $this->origStorage);
+        }
         if ($this->dir !== '' && is_dir($this->dir)) {
-            foreach (glob($this->dir . '/*') ?: [] as $f) {
-                if (is_file($f)) {
-                    unlink($f);
+            $items = new \RecursiveIteratorIterator(
+                new \RecursiveDirectoryIterator($this->dir, \FilesystemIterator::SKIP_DOTS),
+                \RecursiveIteratorIterator::CHILD_FIRST
+            );
+            foreach ($items as $item) {
+                if ($item->isDir()) {
+                    @rmdir($item->getPathname());
+                } else {
+                    @unlink($item->getPathname());
                 }
             }
             @rmdir($this->dir);

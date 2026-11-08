@@ -1370,7 +1370,7 @@ $e = [Page::class, 'e'];
           </div>
           <div class="page-head__actions">
             <button type="button" class="btn btn--secondary" id="autopack-btn-sync"><i data-i="folder-sync"></i><span>Client'tan Senkronize Et</span></button>
-            <label class="btn btn--secondary" style="cursor:pointer;margin:0;" id="autopack-btn-upload-zip-lbl" title="Yerel Client veya Pack klasörünüzün .zip halini Staging'e yükleyin"><i data-i="archive"></i><span>Zip Yükle</span><input type="file" id="autopack-file-zip" accept=".zip" style="display:none;"></label>
+            <label class="btn btn--secondary" style="cursor:pointer;margin:0;" id="autopack-btn-upload-zip-lbl" title="ZIP arşivi veya doğrudan Pack/Client dosyalarını (root, locale, metin2.bin vb.) parçalı olarak Staging'e yükleyin"><i data-i="archive"></i><span>Zip / Dosya Yükle</span><input type="file" id="autopack-file-zip" multiple style="display:none;"></label>
             <button type="button" class="btn btn--secondary" id="autopack-btn-scan"><i data-i="refresh-cw"></i><span>Staging'i Tara</span></button>
             <button type="button" class="btn btn--secondary" id="autopack-btn-preview"><i data-i="play-circle"></i><span>Patcher'ı Önizle</span></button>
             <button type="button" class="btn btn--primary" id="autopack-btn-publish"><i data-i="upload-cloud"></i><span>Yeni Sürüm Yayınla</span></button>
