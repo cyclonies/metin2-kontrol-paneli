@@ -2351,10 +2351,21 @@ Status.acting = true;
       const dec = new TextDecoder();
       let buf = '';
       let ended = null;
+      /*
+       * Hicbir bayt gelmiyorsa sorun SSH degil, araya giren vekilin akisi tamponlamasidir.
+       * Sessizce beklemek yerine bunu soyleriz.
+       */
+      let gotBytes = false;
+      const bufferHint = setTimeout(() => {
+        if (!gotBytes && !ctrl.signal.aborted) {
+          setState(s, 'connecting', 'Sunucudan veri gelmiyor — barındırma akışı tamponluyor olabilir.');
+        }
+      }, 12000);
       try {
         for (;;) {
           const { value, done } = await reader.read();
           if (done) break;
+          gotBytes = true;
           buf += dec.decode(value, { stream: true });
           let nl;
           while ((nl = buf.indexOf('\n')) >= 0) {
@@ -2365,6 +2376,9 @@ Status.acting = true;
             try { m = JSON.parse(line); } catch { continue; }
             if (m.t === 'o') {
               s.term.write(b64bytes(m.d));
+            } else if (m.t === 'stage') {
+              // Akis calisiyor ama henuz hazir degil: nerede beklendigini goster.
+              setState(s, 'connecting', m.m);
             } else if (m.t === 'ready') {
               s.persistent = !!m.persistent;
               s.retries = 0;
@@ -2379,6 +2393,8 @@ Status.acting = true;
         }
       } catch {
         // network drop / proxy cut → handled below
+      } finally {
+        clearTimeout(bufferHint);
       }
       if (ctrl.signal.aborted || s.closed) return;
       if (ended?.err) { setState(s, 'error', ended.err); return; }

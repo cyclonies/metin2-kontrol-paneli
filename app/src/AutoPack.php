@@ -77,6 +77,28 @@ final class AutoPack
             @unlink($linuxBin);
         }
 
+        /*
+         * Hazır derlenmiş ikili: paylaşımlı barındırmada C derleyicisi bulunmaz, bu yüzden
+         * yaygın platformlar için önceden derlenmiş sürümler depoda gelir. Yalnızca o makinede
+         * gerçekten çalıştığı doğrulandıktan sonra kullanılır; çalışmıyorsa aşağıda kaynaktan
+         * derlemeye düşülür.
+         */
+        $prebuilt = $root . '/app/bin/mt2lz.' . strtolower(PHP_OS_FAMILY === 'Darwin' ? 'darwin' : (string) php_uname('s'))
+            . '-' . strtolower((string) php_uname('m'));
+        if (is_file($prebuilt)) {
+            @chmod($prebuilt, 0755);
+            if (self::binIsRunnable($prebuilt)) {
+                // Genel ada kopyalanır ki sonraki çağrılar doğrudan bulsun.
+                if (@copy($prebuilt, $linuxBin)) {
+                    @chmod($linuxBin, 0755);
+                    if (self::binIsRunnable($linuxBin)) {
+                        return $linuxBin;
+                    }
+                }
+                return $prebuilt;
+            }
+        }
+
         // On Linux / FreeBSD: On-the-fly compilation if binary doesn't exist
         $srcC = $root . '/app/bin/mt2lz.c';
         $miniLzoC = $root . '/app/bin/minilzo.c';
@@ -110,12 +132,18 @@ final class AutoPack
             return $cache[$bin];
         }
 
+        /*
+         * Program argümansız çağrıldığında kullanım metnini basar ve 1 ile çıkar; bu normaldir.
+         * Çıkış kodunu şart koşmak çalışan bir ikiliyi reddedip her seferinde yeniden derlemeye
+         * yol açıyordu. Ölçüt, programın gerçekten çalışıp kendi kullanım metnini basabilmesi:
+         * yanlış mimaride bir dosya kabuk tarafından çalıştırılamaz ve hiç çıktı vermez.
+         */
         $out = [];
-        $code = 1;
-        @exec(escapeshellarg($bin) . ' 2>/dev/null', $out, $code);
+        $code = 0;
+        @exec(escapeshellarg($bin) . ' 2>&1', $out, $code);
         $text = implode("\n", $out);
 
-        return $cache[$bin] = ($code === 0 && stripos($text, 'mt2lz') !== false);
+        return $cache[$bin] = (stripos($text, 'mt2lz') !== false && stripos($text, 'compress') !== false);
     }
 
     /**

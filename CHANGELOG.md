@@ -2,6 +2,19 @@
 
 Sürüm notlarının tamamı `docs/releases/` altında ve GitHub Releases sayfasında tutulur.
 
+## [1.5.0] — Paketleme derleyicisiz çalışıyor, terminal sessiz kalmıyor
+
+- Önceden derlenmiş LZO ikilisi (`mt2lz.linux-x86_64`) sürümle geliyor: C derleyicisi olmayan
+  sunucularda da paketleme yapılabiliyor. Hazır ikili yalnızca o makinede çalıştığı
+  doğrulandıktan sonra kullanılıyor.
+- `binIsRunnable()` çıkış kodu 0 bekliyordu; program argümansız çağrıldığında kullanım metnini
+  basıp 1 döner. Sağlam ikili reddedilip her seferinde yeniden derleniyordu — düzeltildi.
+- Terminal "Bağlanıyor"da kalıyordu: vekil sunucu akışın ilk kilobaytlarını tamponluyordu.
+  Dolgu 16 KB'a çıkarıldı, `Content-Encoding: identity` eklendi, aşama bildirimleri ve
+  12 saniyelik sessizlik uyarısı kondu.
+
+Ayrıntılar: [`docs/releases/v1.5.0.md`](docs/releases/v1.5.0.md)
+
 ## [1.4.4] — Sessiz düşüşler görünür oldu
 
 - Yayın klasörü kaydediliyor ama kullanılamıyorsa panel sessizce varsayılana düşüyordu; arayüz

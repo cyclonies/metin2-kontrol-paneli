@@ -98,9 +98,20 @@ final class Terminal
             $emit(['t' => 'err', 'code' => 'terminal_closed', 'm' => 'Bu terminal oturumu kapatılmış. Yeniden bağlanın.']);
             exit;
         }
-        // Padding defeats proxies that buffer the first few kilobytes.
-        echo json_encode(['t' => 'pad', 'd' => str_repeat(' ', 2048)]) . "\n";
+        /*
+         * Araya giren vekil sunucular (Plesk'te nginx -> Apache -> PHP-FPM zinciri) yanitin
+         * ilk kilobaytlarini tamponlar ve akis tarayiciya hic ulasmaz; terminal sonsuza kadar
+         * "Sunucuya baglaniliyor" durumunda kalir. 2 KB tipik tampon boyutlarinin altinda
+         * kaldigi icin yetmiyordu; 16 KB hem nginx'in hem Apache'nin varsayilanlarini asar.
+         */
+        echo json_encode(['t' => 'pad', 'd' => str_repeat(' ', self::PAD_BYTES)]) . "\n";
         flush();
+
+        // Asama bildirimleri: kullanici nerede beklendigini gorur, sessiz bekleme olmaz.
+        $stage = static function (string $code, string $text) use ($emit): void {
+            $emit(['t' => 'stage', 'code' => $code, 'm' => $text]);
+        };
+        $stage('ssh', 'Oyun sunucusuna SSH ile bağlanılıyor…');
 
         try {
             $ssh = Ssh::connect(null, null, $user, PtySsh::class);
@@ -124,6 +135,7 @@ final class Terminal
                 $shell = 'exec "${SHELL:-/bin/sh}"';
             }
 
+            $stage('shell', 'Kabuk açılıyor…');
             $c->setTerminal('xterm-256color');
             $c->setWindowSize($meta['cols'], $meta['rows']);
             $c->enablePTY();
@@ -329,6 +341,9 @@ final class Terminal
         return $out;
     }
 
+    /** Akisin vekil tamponunu asmasi icin gonderilen ilk dolgu (bayt). */
+    private const PAD_BYTES = 16384;
+
     /** No output buffering or compression: every chunk must reach the browser immediately. */
     private static function prepareOutput(): void
     {
@@ -345,6 +360,8 @@ final class Terminal
         header('Content-Type: application/x-ndjson; charset=utf-8');
         header('Cache-Control: no-cache, no-store, no-transform');
         header('X-Accel-Buffering: no');   // nginx
+        // Apache mod_deflate akisin tamamini tamponlayabilir; kimlik kodlamasi bunu engeller.
+        header('Content-Encoding: identity');
         header('X-Content-Type-Options: nosniff');
     }
 }
