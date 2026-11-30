@@ -84,6 +84,8 @@ final class ServerCard
         $model = 'Bilinmiyor';
         $cores = 0;
         $ramBytes = 0;
+        $pageCount = 0;
+        $pageSize = 4096;
 
         foreach ($lines as $line) {
             if (preg_match('/^hw\.model:\s*(.+)$/i', $line, $m)) {
@@ -92,14 +94,26 @@ final class ServerCard
                 $cores = (int)$m[1];
             } elseif (preg_match('/^hw\.physmem:\s*(\d+)$/i', $line, $m)) {
                 $ramBytes = (int)$m[1];
+            } elseif (preg_match('/^vm\.stats\.vm\.v_page_count:\s*(\d+)$/i', $line, $m)) {
+                $pageCount = (int)$m[1];
+            } elseif (preg_match('/^hw\.pagesize:\s*(\d+)$/i', $line, $m)) {
+                $pageSize = (int)$m[1];
             }
         }
 
-        // sysctl -n hw.model hw.ncpu hw.physmem formatı (anahtarsız doğrudan satırlar)
+        // sysctl -n formatı (anahtarsız doğrudan satırlar)
         if ($model === 'Bilinmiyor' && count($lines) >= 3) {
             $model = $lines[0];
             $cores = (int)$lines[1];
             $ramBytes = (int)$lines[2];
+            if (isset($lines[3], $lines[4]) && ctype_digit($lines[3]) && ctype_digit($lines[4]) && (int)$lines[3] > 0) {
+                $pageCount = (int)$lines[3];
+                $pageSize = (int)$lines[4] > 0 ? (int)$lines[4] : 4096;
+            }
+        }
+
+        if ($pageCount > 0) {
+            $ramBytes = $pageCount * $pageSize;
         }
 
         $ramGb = $ramBytes > 0 ? round($ramBytes / (1024 * 1024 * 1024), 2) : 0;
@@ -331,7 +345,7 @@ final class ServerCard
         // Salt okunur sorgular
         $uname = self::runCmd($ssh, 'uname -srm 2>/dev/null');
         $fbVer = self::runCmd($ssh, 'freebsd-version -ku 2>/dev/null || true');
-        $sysctl = self::runCmd($ssh, 'echo "$(sysctl -n hw.model 2>/dev/null)"; echo "$(sysctl -n hw.ncpu 2>/dev/null)"; _mem=$(( $(sysctl -n vm.stats.vm.v_page_count 2>/dev/null || echo 0) * $(sysctl -n hw.pagesize 2>/dev/null || echo 4096) )); [ "${_mem:-0}" -gt 0 ] && echo "$_mem" || sysctl -n hw.physmem 2>/dev/null');
+        $sysctl = self::runCmd($ssh, 'sysctl -n hw.model hw.ncpu hw.physmem vm.stats.vm.v_page_count hw.pagesize 2>/dev/null || sysctl -n hw.model hw.ncpu hw.physmem 2>/dev/null');
         $df = self::runCmd($ssh, 'df -k 2>/dev/null');
         $ifconfig = self::runCmd($ssh, 'ifconfig 2>/dev/null');
         $pkg = self::runCmd($ssh, 'pkg info 2>/dev/null');
