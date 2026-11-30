@@ -80,7 +80,7 @@ final class Packages
             ['onetbb', 'devel/onetbb', 'oneTBB', 'Paralel programlama kütüphanesi.', false],
         ]],
         'languages' => ['Diller', [
-            ['py311-pip', 'devel/py-pip', 'pip (Python)', 'Python paket yöneticisi.', false],
+            ['py312-pip', 'devel/py-pip', 'pip (Python)', 'Python paket yöneticisi.', false],
         ]],
         'databases' => ['Veritabanı', [
             ['phpmyadmin5', 'databases/phpmyadmin5', 'phpMyAdmin', 'Web’den veritabanı yönetimi.', false],
@@ -109,7 +109,7 @@ final class Packages
         'web' => ['Web ve güvenlik', [
             ['nginx', 'www/nginx', 'nginx', 'Web sunucusu (site, item shop).', false],
             ['apache24', 'www/apache24', 'Apache 2.4', 'Web sunucusu.', false],
-            ['py311-fail2ban', 'security/py-fail2ban', 'Fail2ban', 'Kaba kuvvet saldırılarını engeller (SSH).', false],
+            ['py312-fail2ban', 'security/py-fail2ban', 'Fail2ban', 'Kaba kuvvet saldırılarını engeller (SSH).', false],
             ['iftop', 'net-mgmt/iftop', 'iftop', 'Anlık ağ trafiği.', false],
             ['openssl', 'security/openssl', 'OpenSSL (port)', 'Temel sistemdekinden yeni OpenSSL.', false],
             ['ca_root_nss', 'security/ca_root_nss', 'CA sertifikaları', 'HTTPS indirmeleri için kök sertifikalar.', true],
@@ -132,6 +132,14 @@ final class Packages
         foreach ($CATALOG as [, $items]) {
             foreach ($items as $it) {
                 $names[] = preg_quote($it[0], '/');
+                if (str_contains($it[1], '/py-')) {
+                    $base = substr(strrchr($it[1], '/') ?: '', 4);
+                    if ($base !== '') {
+                        $names[] = 'py[0-9]+-' . preg_quote($base, '/');
+                    }
+                } elseif (str_starts_with($it[0], 'phpmyadmin')) {
+                    $names[] = 'phpmyadmin[0-9]*.*';
+                }
             }
         }
         $rx = Ssh::q('^((' . implode('|', $names) . ')|' . $famPkg . ')$');
@@ -171,10 +179,12 @@ SH;
             }
         }
         $avail = [];
+        $availByOrigin = [];
         foreach ($sec['AVAIL'] ?? [] as $l) {
             $p = explode("\t", $l);
             if (count($p) >= 3) {
                 $avail[$p[0]] = ['version' => $p[1], 'origin' => $p[2]];
+                $availByOrigin[$p[2]] = ['name' => $p[0], 'version' => $p[1], 'origin' => $p[2]];
             }
         }
         $portsAvail = array_flip($sec['PORTSAVAIL'] ?? []);
@@ -183,12 +193,14 @@ SH;
             $installedByOrigin[$i['origin']] = $n;
         }
 
-        $item = static function (string $name, string $origin, string $title, string $desc, bool $m2) use ($installed, $avail, $portsAvail, $mode, $installedByOrigin): array {
+        $item = static function (string $name, string $origin, string $title, string $desc, bool $m2) use ($installed, $avail, $availByOrigin, $portsAvail, $mode, $installedByOrigin): array {
             $inst = $installed[$name] ?? (isset($installedByOrigin[$origin]) ? $installed[$installedByOrigin[$origin]] + ['name' => $installedByOrigin[$origin]] : null);
+            $av = $avail[$name] ?? ($availByOrigin[$origin] ?? null);
+            $realName = $inst['name'] ?? ($av['name'] ?? $name);
             return [
-                'name' => $name, 'origin' => $origin, 'title' => $title, 'desc' => $desc, 'm2' => $m2,
+                'name' => $realName, 'origin' => $origin, 'title' => $title, 'desc' => $desc, 'm2' => $m2,
                 'installed' => $inst['version'] ?? null,
-                'available' => $mode === 'pkg' ? ($avail[$name]['version'] ?? null) : ($mode === 'ports' && isset($portsAvail[$origin]) ? 'ports' : null),
+                'available' => $mode === 'pkg' ? ($av['version'] ?? null) : ($mode === 'ports' && isset($portsAvail[$origin]) ? 'ports' : null),
                 'link' => 'https://www.freshports.org/' . $origin . '/',
             ];
         };
@@ -330,7 +342,15 @@ if \$SUDO pkg update; then
   if ! \$SUDO pkg install -y $names; then
     echo ""; echo "Toplu kurulum başarısız; paketler tek tek deneniyor…"
     failed=""
-    for p in $names; do \$SUDO pkg install -y "\$p" || failed="\$failed \$p"; done
+    for pair in $pairs; do
+      p="\${pair%%|*}"; o="\${pair#*|}"
+      if \$SUDO pkg install -y "\$p"; then
+        continue
+      elif [ -n "\$o" ] && \$SUDO pkg install -y "\$o"; then
+        continue
+      fi
+      failed="\$failed \$p"
+    done
     [ -z "\$failed" ] || { echo "Kurulamayan paketler:\$failed"; echo "@@FAIL paketler 1"; exit 1; }
   fi
 elif [ -f /usr/ports/Makefile ]; then

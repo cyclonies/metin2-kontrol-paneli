@@ -331,7 +331,7 @@ final class ServerCard
         // Salt okunur sorgular
         $uname = self::runCmd($ssh, 'uname -srm 2>/dev/null');
         $fbVer = self::runCmd($ssh, 'freebsd-version -ku 2>/dev/null || true');
-        $sysctl = self::runCmd($ssh, 'sysctl -n hw.model hw.ncpu hw.physmem 2>/dev/null');
+        $sysctl = self::runCmd($ssh, 'echo "$(sysctl -n hw.model 2>/dev/null)"; echo "$(sysctl -n hw.ncpu 2>/dev/null)"; _mem=$(( $(sysctl -n vm.stats.vm.v_page_count 2>/dev/null || echo 0) * $(sysctl -n hw.pagesize 2>/dev/null || echo 4096) )); [ "${_mem:-0}" -gt 0 ] && echo "$_mem" || sysctl -n hw.physmem 2>/dev/null');
         $df = self::runCmd($ssh, 'df -k 2>/dev/null');
         $ifconfig = self::runCmd($ssh, 'ifconfig 2>/dev/null');
         $pkg = self::runCmd($ssh, 'pkg info 2>/dev/null');

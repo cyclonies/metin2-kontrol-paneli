@@ -14,7 +14,7 @@ use Throwable;
  */
 final class Status
 {
-    public const CACHE_TTL = 30; // saniye
+    public const CACHE_TTL = 3; // saniye (hızlı canlı güncelleme)
 
     /**
      * Canlı sunucudan tüm metrikleri ve servis durumlarını toplar.
@@ -34,7 +34,7 @@ final class Status
         $s[] = 'echo @@TIME; date +%s 2>/dev/null';
         $s[] = 'echo @@UNAME; uname -srm 2>/dev/null';
         $s[] = 'echo @@SYS';
-        $s[] = 'sysctl hw.ncpu hw.physmem hw.pagesize vm.stats.vm.v_free_count vm.stats.vm.v_inactive_count vm.stats.vm.v_cache_count vm.stats.vm.v_laundry_count kern.boottime vm.loadavg 2>/dev/null || cat /proc/meminfo /proc/loadavg /proc/uptime 2>/dev/null';
+        $s[] = 'sysctl hw.ncpu hw.physmem hw.pagesize vm.stats.vm.v_page_count vm.stats.vm.v_free_count vm.stats.vm.v_inactive_count vm.stats.vm.v_cache_count vm.stats.vm.v_laundry_count kern.boottime vm.loadavg 2>/dev/null || cat /proc/meminfo /proc/loadavg /proc/uptime 2>/dev/null';
         $s[] = 'echo @@CP1; sysctl -n kern.cp_time 2>/dev/null; sleep 0.5; echo @@CP2; sysctl -n kern.cp_time 2>/dev/null';
         $s[] = 'echo @@DF; df -k ' . $q($root) . ' 2>/dev/null | tail -n 1';
         $s[] = 'echo @@SWAP; swapinfo -k 2>/dev/null || cat /proc/swaps 2>/dev/null';
@@ -134,7 +134,7 @@ final class Status
      * Cache'ten veya canlı sunucudan verileri döndürür.
      * Bayat veri (stale) durumunu net olarak bildirir.
      */
-    public static function cached(?Ssh $ssh = null, bool $force = false): array
+    public static function cached(Ssh|\Closure|null $ssh = null, bool $force = false): array
     {
         $now = time();
         $cached = self::readCache();
@@ -151,7 +151,8 @@ final class Status
         // Cache eski veya force istenmişse ve SSH varsa canlı çek
         if ($ssh !== null) {
             try {
-                return self::collect($ssh);
+                $sshObj = $ssh instanceof \Closure ? $ssh() : $ssh;
+                return self::collect($sshObj);
             } catch (Throwable $e) {
                 if ($cached !== null) {
                     $age = $now - (int) ($cached['checked_at'] ?? 0);
@@ -214,14 +215,15 @@ final class Status
     private static function metrics(array $sys, array $sec, array $ps, array $p): array
     {
         $ncpu = isset($sys['hw.ncpu']) ? (int) $sys['hw.ncpu'] : null;
-        $phys = isset($sys['hw.physmem']) ? (int) $sys['hw.physmem'] : null;
         $page = isset($sys['hw.pagesize']) ? (int) $sys['hw.pagesize'] : 4096;
+        $pageCount = isset($sys['vm.stats.vm.v_page_count']) ? (int) $sys['vm.stats.vm.v_page_count'] : 0;
+        $phys = $pageCount > 0 ? (int) ($pageCount * $page) : (isset($sys['hw.physmem']) ? (int) $sys['hw.physmem'] : null);
         $memUsed = null;
         if ($phys !== null && isset($sys['vm.stats.vm.v_free_count'])) {
             $freePages = (int) $sys['vm.stats.vm.v_free_count']
                 + (int) ($sys['vm.stats.vm.v_inactive_count'] ?? 0)
                 + (int) ($sys['vm.stats.vm.v_cache_count'] ?? 0);
-            $memUsed = max(0, $phys - $freePages * $page);
+            $memUsed = max(0, $phys - (int) ($freePages * $page));
         }
 
         $load = self::parseLoadavg($sys['vm.loadavg'] ?? '');

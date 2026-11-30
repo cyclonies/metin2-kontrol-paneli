@@ -657,13 +657,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     $('#lib-root').textContent = SERVER.tokens.root;
     $('#lib-root').title = `Kanal dizini: ${SERVER.tokens.srv}`;
 
-    const state = !SERVER.configured ? 'unset' : Status.lastError ? 'error' : STATUS ? STATUS.summary.state : 'loading';
+    const state = !SERVER.configured ? 'unset' : Status.lastError ? 'error' : STATUS?.stale ? 'error' : STATUS ? STATUS.summary.state : 'loading';
     const [tone, dot, label] = STATE_UI[state];
     const text = state === 'partial' ? `Kısmen (${STATUS.summary.running}/${STATUS.summary.total})` : label;
     const pill = $('#srv-pill');
     pill.className = 'pill' + (tone ? ' pill--' + tone : '');
     pill.innerHTML = `<span class="status-dot ${dot}"></span><span>${esc(text)}</span>`;
-    pill.title = Status.lastError ? Status.lastError.message : 'Sunucu durumu';
+    pill.title = Status.lastError ? Status.lastError.message : STATUS?.stale_reason ? STATUS.stale_reason : 'Sunucu durumu';
     $('#srv-dot').className = 'status-dot ' + dot;
 
     const s = STATUS?.summary.state;
@@ -686,11 +686,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     lastError: null,
     hist: { cpu: [], mem: [], conn: [] },
 
-    async refresh({ passive = true } = {}) {
+    async refresh({ passive = true, fresh = false } = {}) {
       if (this.busy || !SERVER || !SERVER.configured || !can('dashboard')) { renderDashboard(); return; }
       this.busy = true;
       try {
-        const r = await Api.get('status', null, { passive });
+        const query = fresh || this.fast > 0 ? { fresh: 1 } : null;
+        const r = await Api.get('status', query, { passive });
         STATUS = r.status;
         this.lastError = null;
         const m = STATUS.metrics;
@@ -714,7 +715,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     schedule() {
       clearTimeout(this.timer);
       if (!SERVER || !SERVER.configured) return;
-      const interval = this.fast > 0 ? 2500 : current === 'dashboard' ? 6000 : 25000;
+      const interval = this.fast > 0 ? 1500 : current === 'dashboard' ? 4000 : 15000;
       if (this.fast > 0) this.fast--;
       this.timer = setTimeout(async () => {
         if (!document.hidden) await this.refresh();
@@ -863,7 +864,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   $('#svc-refresh').addEventListener('click', e => withLoading(e.currentTarget, async () => {
     try {
-      await Status.refresh({ passive: false });
+      await Status.refresh({ passive: false, fresh: true });
       toast('Sunucu ve kanal durumları güncellendi.', { type: 'success', title: 'Yenilendi', timeout: 3000 });
     } catch (err) {
       toast(err.message || 'Durum alınamadı.', { type: 'danger', title: 'Hata' });

@@ -2,6 +2,25 @@
 
 Sürüm notlarının tamamı `docs/releases/` altında ve GitHub Releases sayfasında tutulur.
 
+## [1.5.2] — Anlık durum yenileme, otomatik yedekleme, FreeBSD 14 paket uyumluluğu ve 8GB+ RAM tespiti
+
+- **Anlık Durum ve Hızlı Yenileme:**
+  - Panel durum önbelleği (`CACHE_TTL`) 30 saniyeden 3 saniyeye düşürüldü.
+  - Bir işlem (başlatma, durdurma, yeniden başlatma vb.) yapıldığında veya manuel "Yenile" tıklandığında önbellek bypass edilerek (`fresh=1`) anlık veri çekilmesi sağlandı.
+  - SSH bağlantısı lazy (tembel) hale getirilerek gereksiz soket bağlantıları engellendi.
+  - Arayüz durum kontrol sıklığı eylem anında 1.5 saniyeye, gösterge panelinde 4 saniyeye optimize edildi.
+- **Otomatik Zamanlanmış Yedekleme:**
+  - Günlük otomatik oyun/veritabanı yedeklemesi için ayarlar (`scheduled_backup_enabled`, `scheduled_backup_type`, `backup_retention_days`, `backup_max_count`) ve `Db` geçişi (migration 17) eklendi.
+  - Plesk zamanlanmış görevler veya sistem cron'u üzerinden `app/bin/worker.php` ile arka planda güvenle çalışacak şekilde yapılandırıldı.
+- **FreeBSD 14 Paket Uyumluluğu:**
+  - FreeBSD 14 depolarında Python 3.11 paketlerinin kaldırılıp Python 3.12 (`py312-fail2ban`, `py312-pip` vb.) varsayılan olmasına uyum sağlandı.
+  - Paket kataloğu güncellendi; `pkg install` sırasında sürüm veya origin (örn. `security/py-fail2ban`) bazlı akıllı alternatif çözümleme ve geri dönüş (fallback) mantığı eklendi.
+- **8 GB+ RAM Tespiti (FreeBSD 32-bit / PAE):**
+  - 32-bit FreeBSD çekirdeklerinde `hw.physmem` sysctl değerinin 4 GB ($2^{32}-1$) ile sınırlı kalması sorunu çözüldü.
+  - Sunucu bellek tespiti `vm.stats.vm.v_page_count * hw.pagesize` üzerinden yapılarak 8 GB ve üzeri fiziksel RAM'in panelde eksiksiz ve doğru görüntülenmesi sağlandı.
+
+## [1.5.1] — PC Client (42 dosya) taraması, parçalı ZIP/dosya yükleme ve kök dizin patcher düzeltmesi
+
 ## [1.5.0] — Paketleme derleyicisiz çalışıyor, terminal sessiz kalmıyor
 
 - Önceden derlenmiş LZO ikilisi (`mt2lz.linux-x86_64`) sürümle geliyor: C derleyicisi olmayan

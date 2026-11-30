@@ -383,7 +383,7 @@ final class Api
             }],
 
             /* ---------------- status & control ---------------- */
-            'GET status' => ['perm' => 'dashboard', 'fn' => fn() => ['status' => Status::cached(Ssh::connect(), (bool) Request::query('fresh'))]],
+            'GET status' => ['perm' => 'dashboard', 'fn' => fn() => ['status' => Status::cached(fn() => Ssh::connect(), (bool) Request::query('fresh'))]],
             'POST control' => ['perm' => 'server.control', 'fn' => function (array $u) use ($in) {
                 $i = $in();
                 $inputs = [];

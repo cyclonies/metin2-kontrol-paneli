@@ -244,7 +244,7 @@
                 "label": "Diller",
                 "items": [
                     {
-                        "name": "py311-pip",
+                        "name": "py312-pip",
                         "origin": "devel/py-pip",
                         "title": "pip (Python)",
                         "desc": "Python paket yöneticisi.",
@@ -423,7 +423,7 @@
                         "m2": false
                     },
                     {
-                        "name": "py311-fail2ban",
+                        "name": "py312-fail2ban",
                         "origin": "security/py-fail2ban",
                         "title": "Fail2ban",
                         "desc": "Kaba kuvvet saldırılarını engeller (SSH).",

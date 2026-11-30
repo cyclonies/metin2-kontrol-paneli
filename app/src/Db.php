@@ -555,6 +555,9 @@ final class Db
                  VALUES ('server_card_snapshot', 'server_card_snapshot', 0, 86400, 0, UNIX_TIMESTAMP(), UNIX_TIMESTAMP())
                  ON DUPLICATE KEY UPDATE updated_at = UNIX_TIMESTAMP()",
             ],
+            17 => [
+                "UPDATE scheduled_tasks SET active = 1, interval_sec = 86400 WHERE handler = 'scheduled_backup'",
+            ],
         ];
     }
 
