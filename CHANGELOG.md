@@ -2,6 +2,15 @@
 
 Sürüm notlarının tamamı `docs/releases/` altında ve GitHub Releases sayfasında tutulur.
 
+## [1.5.4] — Core Dump tespiti open_basedir ve finding_id sütun boyutu düzeltmeleri
+
+- **Core Dump Taraması ve open_basedir Koruması:**
+  - `Operations::guessBinaryForCore()` fonksiyonundaki yerel dosya varlık kontrolleri (`is_file`, `is_link`) kaldırıldı. Uzak FreeBSD sunucusundaki dosya yolları Plesk'in `open_basedir` kısıtlamasına takılmadan doğrudan SSH üzerinden ve `find` komutu içinde kontrol edilecek şekilde optimize edildi.
+  - "Sunucudaki Core Dump Dosyaları" listesinde ve çökme analizi sırasında oluşan 500 sunucu hatası giderildi.
+- **Güvenlik Bulgusu (Protection Findings) Veritabanı Boyutu:**
+  - `pfind_` öneki ile SHA256 karmasından oluşan bulgu kimliği (`finding_id`) 70 karakter uzunluğunda olduğundan, veritabanındaki 64 karakterlik `VARCHAR(64)` sınırı aşılarak `Data too long for column 'finding_id'` hatası oluşuyordu.
+  - `finding_id` sütun boyutu `VARCHAR(128)` olarak genişletildi ve `Db` geçişi (migration 18) eklendi.
+
 ## [1.5.3] — Anlık durum yenileme, otomatik yedekleme, FreeBSD 14 paket uyumluluğu ve 8GB+ RAM tespiti
 
 - **Anlık Durum ve Hızlı Yenileme:**

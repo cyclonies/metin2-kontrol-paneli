@@ -126,10 +126,16 @@ final class Operations
         $p = Servers::profile($ssh->server);
         $root = Profile::get('root', $p);
         $srv = Profile::get('srv', $p);
+        $shareBin = Profile::get('share', $p) . '/bin';
 
-        // Find core files in root and srv
+        // Find core files in root and srv and resolve existing binary candidates directly on remote host
         $cmd = 'find ' . Ssh::q($srv) . ' ' . Ssh::q($root) . ' -maxdepth 5 -type f \( -name "*.core" -o -name "core" \) 2>/dev/null | head -n 30 | while IFS= read -r f; do '
-            . 'printf "%s\t%s\t%s\n" "$f" "$(stat -f %z "$f" 2>/dev/null || stat -c %s "$f" 2>/dev/null || echo 0)" "$(stat -f %m "$f" 2>/dev/null || stat -c %Y "$f" 2>/dev/null || echo 0)"; '
+            . 'd=$(dirname "$f"); '
+            . 'b=""; '
+            . 'for c in "$d/game" "$d/db" "$d/srv1-game" "$d/srv1-db" ' . Ssh::q($shareBin . '/game') . ' ' . Ssh::q($shareBin . '/db') . '; do '
+            . '  if [ -f "$c" ] || [ -L "$c" ]; then b="$c"; break; fi; '
+            . 'done; '
+            . 'printf "%s\t%s\t%s\t%s\n" "$f" "$(stat -f %z "$f" 2>/dev/null || stat -c %s "$f" 2>/dev/null || echo 0)" "$(stat -f %m "$f" 2>/dev/null || stat -c %Y "$f" 2>/dev/null || echo 0)" "$b"; '
             . 'done';
 
         $res = $ssh->run($cmd, 25);
@@ -145,8 +151,8 @@ final class Operations
                 $mtime = (int) $cols[2];
                 $dir = dirname($path);
 
-                // Guess matching binary (game, db, or local symlink)
-                $bin = self::guessBinaryForCore($dir, $p);
+                // Guess matching binary (remote probe result or directory convention)
+                $bin = !empty($cols[3]) ? trim($cols[3]) : self::guessBinaryForCore($dir, $p);
 
                 $cores[] = [
                     'path' => $path,
@@ -183,7 +189,7 @@ final class Operations
         }
 
         $dir = dirname($coreFile);
-        $bin = self::guessBinaryForCore($dir, $p);
+        $bin = self::guessBinaryForCore($dir, $p, $ssh);
         if ($bin === null) {
             throw new ApiError('Bu core dump için çalıştırılabilir ikili (game/db binary) bulunamadı.', 404, 'bin_missing');
         }
@@ -1678,26 +1684,38 @@ final class Operations
        Helpers
        ===================================================================== */
 
-    private static function guessBinaryForCore(string $dir, array $p): ?string
+    private static function guessBinaryForCore(string $dir, array $p, ?object $ssh = null): ?string
     {
         $base = basename($dir);
         $shareBin = Profile::get('share', $p) . '/bin';
+        $root = Profile::get('root', $p);
 
         // Check for direct symlink or binary in the core directory
         $checks = [
             $dir . '/' . ($base === 'db' ? 'db' : 'game'),
             $dir . '/' . ($base === 'db' ? 'srv1-db' : 'srv1-' . $base),
             $shareBin . '/' . ($base === 'db' ? 'db' : 'game'),
-            Profile::get('root', $p) . '/main/srv1/share/bin/' . ($base === 'db' ? 'db' : 'game'),
+            $root . '/main/srv1/share/bin/' . ($base === 'db' ? 'db' : 'game'),
+            $shareBin . '/game',
+            $shareBin . '/db',
         ];
 
-        foreach ($checks as $bin) {
-            if (is_file($bin) || is_link($bin)) {
-                return $bin;
+        if ($ssh !== null) {
+            $testCmd = '';
+            foreach ($checks as $bin) {
+                $testCmd .= '[ -f ' . Ssh::q($bin) . ' -o -L ' . Ssh::q($bin) . ' ] && { echo ' . Ssh::q($bin) . '; exit 0; }; ';
+            }
+            try {
+                $res = trim($ssh->run($testCmd, 5)['out'] ?? '');
+                if ($res !== '') {
+                    return $res;
+                }
+            } catch (\Throwable) {
+                // fall through to convention
             }
         }
 
-        return $shareBin . '/game';
+        return ($base === 'db' || str_contains($dir, '/db')) ? ($shareBin . '/db') : ($shareBin . '/game');
     }
 
     private static function formatBytes(int $bytes): string

@@ -358,7 +358,7 @@ final class Db
                 ) $o",
                 "CREATE TABLE IF NOT EXISTS protection_findings (
                     id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-                    finding_id VARCHAR(64) NOT NULL,
+                    finding_id VARCHAR(128) NOT NULL,
                     tenant_id VARCHAR(64) NOT NULL DEFAULT 'default',
                     server_id INT UNSIGNED NOT NULL DEFAULT 1,
                     category VARCHAR(64) NOT NULL,
@@ -557,6 +557,9 @@ final class Db
             ],
             17 => [
                 "UPDATE scheduled_tasks SET active = 1, interval_sec = 86400 WHERE handler = 'scheduled_backup'",
+            ],
+            18 => [
+                "ALTER TABLE protection_findings MODIFY COLUMN finding_id VARCHAR(128) NOT NULL",
             ],
         ];
     }
