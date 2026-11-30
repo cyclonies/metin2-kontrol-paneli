@@ -2,7 +2,7 @@
 
 Sürüm notlarının tamamı `docs/releases/` altında ve GitHub Releases sayfasında tutulur.
 
-## [1.5.2] — Anlık durum yenileme, otomatik yedekleme, FreeBSD 14 paket uyumluluğu ve 8GB+ RAM tespiti
+## [1.5.3] — Anlık durum yenileme, otomatik yedekleme, FreeBSD 14 paket uyumluluğu ve 8GB+ RAM tespiti
 
 - **Anlık Durum ve Hızlı Yenileme:**
   - Panel durum önbelleği (`CACHE_TTL`) 30 saniyeden 3 saniyeye düşürüldü.
