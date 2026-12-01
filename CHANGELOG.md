@@ -2,6 +2,13 @@
 
 Sürüm notlarının tamamı `docs/releases/` altında ve GitHub Releases sayfasında tutulur.
 
+## [1.5.7] — Güvenlik (Protection) butonlarında CSP uyumlu event delegation düzeltmesi
+
+- **Güvenlik & Bütünlük Butonları (Detay, Risk Kabul, Sil, Doğrula, Onayla):**
+  - Sıkı Content Security Policy (`script-src 'self' 'nonce-...'`) altında inline `onclick="..."` özelliklerinin tarayıcı tarafından engellenmesi sebebiyle "Detay" ve tablo içi butonların çalışmaması sorunu çözüldü.
+  - Tablo içindeki tüm butonlar veri niteliklerine (`data-prot-detail`, `data-prot-accept`, `data-prot-del-path`, `data-prot-verify-base`, `data-prot-approve-base`, `data-prot-del-exc`) dönüştürüldü ve merkezi delegated olay dinleyicisi ile CSP tam uyumlu hale getirildi.
+  - Modal açılışları güvenli API ve fallback kontrolleriyle güçlendirildi.
+
 ## [1.5.6] — Disk sağlığı tablosunda doluluk yüzdesi ve formatlı boyut düzeltmesi
 
 - **Disk Sağlığı Tablosu (`ops/disk-health`):**

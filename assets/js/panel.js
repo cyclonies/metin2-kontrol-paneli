@@ -6426,12 +6426,59 @@ async loadCrashes() {
       this._bound = true;
 
       document.addEventListener('click', (e) => {
-        const btn = e.target.closest('[data-modal-close]');
-        if (btn) {
-          const dlg = btn.closest('dialog');
+        const modalCloseBtn = e.target.closest('[data-modal-close]');
+        if (modalCloseBtn) {
+          const dlg = modalCloseBtn.closest('dialog');
           if (dlg && typeof dlg.close === 'function') {
             dlg.close();
           }
+          return;
+        }
+
+        const detailBtn = e.target.closest('[data-prot-detail]');
+        if (detailBtn) {
+          e.preventDefault();
+          this.showDetail(detailBtn.dataset.protDetail);
+          return;
+        }
+
+        const acceptBtn = e.target.closest('[data-prot-accept]');
+        if (acceptBtn) {
+          e.preventDefault();
+          this.openAccept(
+            acceptBtn.dataset.protAccept,
+            acceptBtn.dataset.protTarget,
+            parseInt(acceptBtn.dataset.protGamedef || '0', 10)
+          );
+          return;
+        }
+
+        const delPathBtn = e.target.closest('[data-prot-del-path]');
+        if (delPathBtn) {
+          e.preventDefault();
+          this.deletePath(delPathBtn.dataset.protDelPath);
+          return;
+        }
+
+        const verifyBaseBtn = e.target.closest('[data-prot-verify-base]');
+        if (verifyBaseBtn) {
+          e.preventDefault();
+          this.verifyPath(verifyBaseBtn.dataset.protVerifyBase);
+          return;
+        }
+
+        const approveBaseBtn = e.target.closest('[data-prot-approve-base]');
+        if (approveBaseBtn) {
+          e.preventDefault();
+          this.approveBaseline(approveBaseBtn.dataset.protApproveBase);
+          return;
+        }
+
+        const delExcBtn = e.target.closest('[data-prot-del-exc]');
+        if (delExcBtn) {
+          e.preventDefault();
+          this.deleteException(delExcBtn.dataset.protDelExc);
+          return;
         }
       });
 
@@ -6707,8 +6754,8 @@ async loadCrashes() {
               <td><small class="muted">${dateStr}</small></td>
               <td style="text-align:right;">
                 <div style="display:inline-flex;gap:4px;">
-                  <button class="btn btn--xs btn--secondary" onclick="Prot.showDetail('${esc(f.finding_id)}')">Detay</button>
-                  ${f.status === 'open' && can('protection.manage') ? `<button class="btn btn--xs btn--primary" onclick="Prot.openAccept('${esc(f.finding_id)}', '${esc(f.target_path)}', ${f.is_game_default ? 1 : 0})">Risk Kabul</button>` : ''}
+                  <button class="btn btn--xs btn--secondary" data-prot-detail="${esc(f.finding_id)}">Detay</button>
+                  ${f.status === 'open' && can('protection.manage') ? `<button class="btn btn--xs btn--primary" data-prot-accept="${esc(f.finding_id)}" data-prot-target="${esc(f.target_path)}" data-prot-gamedef="${f.is_game_default ? 1 : 0}">Risk Kabul</button>` : ''}
                 </div>
               </td>
             </tr>
@@ -6745,7 +6792,7 @@ async loadCrashes() {
               <td>${esc(p.description || '—')}</td>
               <td><small class="muted">${dateStr}</small></td>
               <td style="text-align:right;">
-                ${can('protection.manage') ? `<button class="btn btn--xs btn--danger" onclick="Prot.deletePath(${p.id})">Sil</button>` : '—'}
+                ${can('protection.manage') ? `<button class="btn btn--xs btn--danger" data-prot-del-path="${p.id}">Sil</button>` : '—'}
               </td>
             </tr>
           `;
@@ -6760,7 +6807,14 @@ async loadCrashes() {
       $('#prot-accept-target').value = targetPath;
       $('#prot-accept-reason').value = '';
       $('#prot-accept-is-gamedefault').checked = Boolean(isGameDefault);
-      $('#prot-modal-accept')?.showModal();
+      const modal = $('#prot-modal-accept');
+      if (modal) {
+        if (typeof modal.showModal === 'function') {
+          modal.showModal();
+        } else {
+          modal.setAttribute('open', '');
+        }
+      }
     },
 
     showDetail(findingId) {
@@ -6876,8 +6930,8 @@ async loadCrashes() {
               <td><small class="muted">${esc(b.approved_by || '—')}</small></td>
               <td style="text-align:right;">
                 <div style="display:inline-flex;gap:4px;">
-                  <button class="btn btn--xs btn--secondary" onclick="Prot.verifyPath('${esc(b.path)}')">Doğrula</button>
-                  ${b.status === 'pending_approval' && can('protection.manage') ? `<button class="btn btn--xs btn--primary" onclick="Prot.approveBaseline(${b.id})">Onayla</button>` : ''}
+                  <button class="btn btn--xs btn--secondary" data-prot-verify-base="${esc(b.path)}">Doğrula</button>
+                  ${b.status === 'pending_approval' && can('protection.manage') ? `<button class="btn btn--xs btn--primary" data-prot-approve-base="${b.id}">Onayla</button>` : ''}
                 </div>
               </td>
             </tr>
@@ -6946,7 +7000,7 @@ async loadCrashes() {
             <td><span class="text-sm">${esc(e.reason)}</span></td>
             <td><small class="muted">${esc(e.created_by)}</small></td>
             <td style="text-align:right;">
-              ${can('protection.manage') ? `<button class="btn btn--xs btn--danger" onclick="Prot.deleteException(${e.id})">Sil</button>` : '—'}
+              ${can('protection.manage') ? `<button class="btn btn--xs btn--danger" data-prot-del-exc="${e.id}">Sil</button>` : '—'}
             </td>
           </tr>
         `).join('');
