@@ -693,6 +693,12 @@ final class Protection
             'SELECT * FROM protection_findings WHERE finding_id = ? AND tenant_id = ? AND server_id = ?',
             [$findingId, $tenantId, $serverId]
         );
+        if (!$r && ctype_digit($findingId)) {
+            $r = Db::one(
+                'SELECT * FROM protection_findings WHERE id = ? AND tenant_id = ? AND server_id = ?',
+                [(int) $findingId, $tenantId, $serverId]
+            );
+        }
         if ($r) {
             $r['audit_history'] = json_decode((string) ($r['audit_history'] ?? '[]'), true) ?: [];
         }

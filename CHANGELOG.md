@@ -2,6 +2,15 @@
 
 Sürüm notlarının tamamı `docs/releases/` altında ve GitHub Releases sayfasında tutulur.
 
+## [1.5.5] — Güvenlik bulgusu detay penceresi ve dinamik sürüm yayınlanma tarihi
+
+- **Güvenlik Bulgusu Detay Butonu:**
+  - "Detay" butonuna tıklandığında modalın açılmaması veya gereksiz ağ isteği beklemesi sorunu giderildi; önceden listelenmiş bulgular doğrudan bellek üzerinden anında açılacak şekilde optimize edildi.
+  - Denetim ve değişiklik geçmişi (`audit_history`) ayrıştırması güvenli hale getirildi.
+  - Tüm `<dialog>` pencereleri için `[data-modal-close]` delegated kapatma işleyicisi eklendi (Kapat / X düğmeleri).
+- **Yüklü Sürüm Kartı Dinamik Yayın Tarihi:**
+  - `panel.php` içindeki sabit şablon tarihi (`06/11/2026`) ve sahte SHA karması kaldırıldı. Yayınlanma tarihi GitHub sürüm tarihi veya güncel tarih ile dinamik olarak bağlandı.
+
 ## [1.5.4] — Core Dump tespiti open_basedir ve finding_id sütun boyutu düzeltmeleri
 
 - **Core Dump Taraması ve open_basedir Koruması:**

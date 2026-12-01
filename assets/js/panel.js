@@ -6414,6 +6414,16 @@ async loadCrashes() {
       if (this._bound) return;
       this._bound = true;
 
+      document.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-modal-close]');
+        if (btn) {
+          const dlg = btn.closest('dialog');
+          if (dlg && typeof dlg.close === 'function') {
+            dlg.close();
+          }
+        }
+      });
+
       // Tab switcher
       $$('#prot-tabs button').forEach(btn => {
         btn.addEventListener('click', () => {
@@ -6651,6 +6661,7 @@ async loadCrashes() {
       try {
         const res = await Api.get('protection/findings', params);
         const list = res.findings || [];
+        this.findings = list;
         if (!list.length) {
           tbody.innerHTML = '<tr><td colspan="8" class="text-center muted" style="padding:24px;">Seçili filtrelere uygun bulgu bulunamadı.</td></tr>';
           return;
@@ -6741,47 +6752,69 @@ async loadCrashes() {
       $('#prot-modal-accept')?.showModal();
     },
 
-    async showDetail(findingId) {
-      try {
-        const res = await Api.get('protection/finding', { finding_id: findingId });
-        const f = res.finding;
-        if (!f) return alert('Bulgu bulunamadı.');
+    showDetail(findingId) {
+      const f = (this.findings || []).find(x => x.finding_id === findingId || String(x.id) === String(findingId));
+      const render = (item) => {
+        if (!item) return alert('Bulgu bulunamadı.');
 
-        $('#prot-detail-title').textContent = f.title || 'Bulgu Detayı';
+        if ($('#prot-detail-title')) $('#prot-detail-title').textContent = item.title || 'Bulgu Detayı';
         const modalContent = $('#prot-detail-content');
+        if (!modalContent) return;
 
-        const historyHtml = (f.audit_history || []).map(h => `
+        let history = item.audit_history;
+        if (typeof history === 'string') {
+          try { history = JSON.parse(history); } catch { history = []; }
+        }
+        if (!Array.isArray(history)) history = [];
+
+        const historyHtml = history.map(h => `
           <div class="text-xs mb-1" style="border-left:2px solid var(--border);padding-left:8px;">
-            <strong>${esc(h.action)}</strong> (${new Date(h.time * 1000).toLocaleString('tr-TR')})
+            <strong>${esc(h.action || '')}</strong> (${h.time ? new Date(h.time * 1000).toLocaleString('tr-TR') : '—'})
             ${h.actor ? `· <em>${esc(h.actor)}</em>` : ''}
             ${h.reason ? `<br><span class="muted">Gerekçe: ${esc(h.reason)}</span>` : ''}
             ${h.note ? `<br><span class="muted">Not: ${esc(h.note)}</span>` : ''}
           </div>
         `).join('') || '<span class="muted text-xs">Denetim kaydı bulunmuyor.</span>';
 
+        const sev = (item.severity || 'info').toLowerCase();
+        const sevClass = sev === 'critical' || sev === 'high' ? 'badge--danger' : (sev === 'medium' ? 'badge--warn' : 'badge--info');
+
         modalContent.innerHTML = `
           <div class="mb-3">
-            <span class="badge ${f.severity === 'critical' || f.severity === 'high' ? 'badge--danger' : 'badge--warn'}">${esc(f.severity.toUpperCase())}</span>
-            <span class="badge badge--info ml-2">${esc(f.category)}</span>
-            ${f.is_game_default ? '<span class="badge badge--muted ml-2">Oyun Varsayılanı</span>' : ''}
+            <span class="badge ${sevClass}">${esc(sev.toUpperCase())}</span>
+            <span class="badge badge--info ml-2">${esc(item.category || '')}</span>
+            ${item.is_game_default ? '<span class="badge badge--muted ml-2">Oyun Varsayılanı</span>' : ''}
           </div>
-          <p class="mb-3">${esc(f.message || '')}</p>
+          <p class="mb-3" style="font-size:13px;line-height:1.5;">${esc(item.message || '')}</p>
           <div class="mb-3">
-            <label class="label">Hedef Yol</label>
-            <code class="mono text-xs p-1" style="display:block;background:var(--bg-subtle);">${esc(f.target_path)}</code>
+            <label class="label" style="font-weight:600;font-size:12px;margin-bottom:4px;display:block;">Hedef Yol</label>
+            <code class="mono text-xs" style="display:block;background:var(--surface-2);border-radius:4px;padding:6px 8px;">${esc(item.target_path || '—')}</code>
           </div>
           <div class="mb-3">
-            <label class="label">Güvenlik Kanıtı (Maskeli / Güvenli Görünüm)</label>
-            <pre class="mono text-xs p-2" style="background:var(--bg-subtle);border-radius:4px;max-height:160px;overflow-y:auto;white-space:pre-wrap;">${esc(f.evidence || 'Kanıt verisi mevcut değil.')}</pre>
+            <label class="label" style="font-weight:600;font-size:12px;margin-bottom:4px;display:block;">Güvenlik Kanıtı (Maskeli / Güvenli Görünüm)</label>
+            <pre class="mono text-xs" style="background:var(--surface-2);border:1px solid var(--border);border-radius:6px;padding:8px 10px;max-height:180px;overflow-y:auto;white-space:pre-wrap;margin:0;">${esc(item.evidence || 'Kanıt verisi mevcut değil.')}</pre>
           </div>
           <div class="mb-2">
-            <label class="label">Denetim ve Değişiklik Geçmişi</label>
+            <label class="label" style="font-weight:600;font-size:12px;margin-bottom:4px;display:block;">Denetim ve Değişiklik Geçmişi</label>
             ${historyHtml}
           </div>
         `;
-        $('#prot-modal-detail')?.showModal();
-      } catch (err) {
-        alert('Detay yüklenemedi: ' + (err.message || 'Hata'));
+        const modal = $('#prot-modal-detail');
+        if (modal) {
+          if (typeof modal.showModal === 'function') {
+            modal.showModal();
+          } else {
+            modal.setAttribute('open', '');
+          }
+        }
+      };
+
+      if (f) {
+        render(f);
+      } else {
+        Api.get('protection/finding', { finding_id: findingId })
+          .then(res => render(res.finding))
+          .catch(err => alert('Detay yüklenemedi: ' + (err.message || 'Hata')));
       }
     },
 
@@ -8735,6 +8768,17 @@ async loadCrashes() {
       const vStr = 'v' + curVer;
       if ($('#upd-cur-ver')) $('#upd-cur-ver').textContent = vStr;
       if ($('#upd-dist-ver')) $('#upd-dist-ver').textContent = vStr;
+      if ($('#upd-detail-ver')) $('#upd-detail-ver').textContent = vStr;
+      if (c && c.published_at && $('#upd-detail-date')) {
+        const d = new Date(c.published_at);
+        const pad = n => String(n).padStart(2, '0');
+        const dStr = !isNaN(d.getTime()) ? `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}` : c.published_at;
+        $('#upd-detail-date').textContent = dStr;
+      }
+      if (c && c.asset_sha256 && $('#upd-detail-sha')) {
+        $('#upd-detail-sha').textContent = c.asset_sha256.slice(0, 18) + '...';
+        $('#upd-detail-sha').title = c.asset_sha256;
+      }
 
       if (form.elements.owner) form.elements.owner.value = s.owner || '';
       if (form.elements.repo) form.elements.repo.value = s.repo || '';
