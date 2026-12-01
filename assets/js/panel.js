@@ -5866,14 +5866,25 @@ async loadCrashes() {
           return;
         }
         tbody.innerHTML = fsList.map(fs => {
-          const warn = fs.warn_status === 'critical' || fs.warn_status === 'warning';
-          const badge = warn ? `<span class="badge badge--danger">%${fs.capacity_pct} Dolu</span>` : `<span class="badge badge--success">%${fs.capacity_pct}</span>`;
+          const cap = fs.capacity_pct ?? fs.cap_pct ?? 0;
+          const warn = fs.warn_status === 'critical' || fs.warn_status === 'warning' || cap >= 85;
+          const badge = warn ? `<span class="badge badge--danger">%${cap} Dolu</span>` : `<span class="badge badge--success">%${cap}</span>`;
+          const fmtKb = kb => {
+            if (!kb) return '—';
+            if (kb >= 1024 * 1024 * 1024) return (kb / (1024 * 1024 * 1024)).toFixed(1) + ' TB';
+            if (kb >= 1024 * 1024) return (kb / (1024 * 1024)).toFixed(1) + ' GB';
+            if (kb >= 1024) return (kb / 1024).toFixed(0) + ' MB';
+            return kb + ' KB';
+          };
+          const totalStr = fs.total_fmt || fmtKb(fs.total_kb);
+          const usedStr = fs.used_fmt || fmtKb(fs.used_kb);
+          const availStr = fs.avail_fmt || fmtKb(fs.avail_kb);
           return `<tr>
             <td><strong>${esc(fs.mount)}</strong><br><small class="muted mono">${esc(fs.filesystem)}</small></td>
             <td><span class="badge badge--secondary">${esc(fs.type || 'disk')}</span></td>
-            <td class="mono">${esc(fs.total_fmt || '—')}</td>
-            <td class="mono">${esc(fs.used_fmt || '—')}</td>
-            <td class="mono">${esc(fs.avail_fmt || '—')}</td>
+            <td class="mono">${esc(totalStr)}</td>
+            <td class="mono">${esc(usedStr)}</td>
+            <td class="mono">${esc(availStr)}</td>
             <td>${badge}</td>
             <td><span class="badge ${warn ? 'badge--danger' : 'badge--success'}">${warn ? 'Kapasite Uyarısı' : 'Sağlıklı'}</span></td>
           </tr>`;

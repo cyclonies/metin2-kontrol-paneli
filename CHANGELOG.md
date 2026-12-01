@@ -2,6 +2,12 @@
 
 Sürüm notlarının tamamı `docs/releases/` altında ve GitHub Releases sayfasında tutulur.
 
+## [1.5.6] — Disk sağlığı tablosunda doluluk yüzdesi ve formatlı boyut düzeltmesi
+
+- **Disk Sağlığı Tablosu (`ops/disk-health`):**
+  - "Doluluk %" sütununda görünen `%undefined` hatası giderildi (`capacity_pct` ve `cap_pct` çift yönlü eşleştirildi).
+  - "Toplam", "Kullanılan" ve "Boş" sütunlarında ham KB değerlerinin yerine okunabilir boyut formatı (`GB`, `MB`, `TB`) eklendi.
+
 ## [1.5.5] — Güvenlik bulgusu detay penceresi ve dinamik sürüm yayınlanma tarihi
 
 - **Güvenlik Bulgusu Detay Butonu:**

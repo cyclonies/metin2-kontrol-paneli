@@ -165,12 +165,30 @@ final class DiskHealth
                     'used_kb' => $usedKb,
                     'avail_kb' => $availKb,
                     'cap_pct' => $capPct,
+                    'capacity_pct' => $capPct,
+                    'total_fmt' => self::formatKb($totalKb),
+                    'used_fmt' => self::formatKb($usedKb),
+                    'avail_fmt' => self::formatKb($availKb),
                     'mount' => $mount,
                 ];
             }
         }
 
         return $filesystems;
+    }
+
+    public static function formatKb(int $kb): string
+    {
+        if ($kb >= 1024 * 1024 * 1024) {
+            return round($kb / (1024 * 1024 * 1024), 2) . ' TB';
+        }
+        if ($kb >= 1024 * 1024) {
+            return round($kb / (1024 * 1024), 1) . ' GB';
+        }
+        if ($kb >= 1024) {
+            return round($kb / 1024, 0) . ' MB';
+        }
+        return $kb . ' KB';
     }
 
     /**
