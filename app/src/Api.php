@@ -1134,6 +1134,10 @@ final class Api
                 $status = $i->enum('status', ['open', 'incelendi', 'kabul'], 'Durum');
                 return Operations::updateCrashGroupStatus($sig, $status, $u);
             }],
+            'POST ops/crashes/group-delete' => ['perm' => 'logs.clear', 'fn' => function (array $u) use ($in) {
+                $sig = $in()->str('signature', 1, 64, 'İmza');
+                return Operations::deleteCrashGroup($sig, $u);
+            }],
             'POST ops/crashes/group-scan' => ['perm' => 'logs.read', 'fn' => function (array $u) {
                 $ssh = Ssh::connect(null, null, $u);
                 return Operations::scanAndGroupCrashes($ssh);

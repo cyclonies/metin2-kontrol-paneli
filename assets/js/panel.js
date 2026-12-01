@@ -5082,7 +5082,7 @@ Status.acting = true;
         body.innerHTML = groups.map(g => {
           const firstSeenStr = g.first_seen ? new Date(g.first_seen * 1000).toLocaleString('tr-TR') : '—';
           const lastSeenStr = g.last_seen ? new Date(g.last_seen * 1000).toLocaleString('tr-TR') : '—';
-          const cleanCmd = `rm -f /usr/game/cores/${g.service || 'game'}/*.core`;
+          const cleanCmd = g.cleanup_suggestion || `rm -f /usr/game/cores/${g.service || 'game'}/*.core`;
           const shortSig = (g.signature || '').substring(0, 8);
           return `<tr>
             <td>
@@ -5111,6 +5111,7 @@ Status.acting = true;
               <div class="table-actions">
                 ${g.sample_output ? `<button class="btn btn--secondary btn--sm" data-view-sample="${esc(g.signature)}" title="Örnek Backtrace Çıktısı">${icon('file-text')}<span>Backtrace</span></button>` : ''}
                 <button class="btn btn--secondary btn--sm" data-copy-clean="${esc(cleanCmd)}" title="Temizlik komutunu kopyala">${icon('copy')}<span>Temizlik Önerisi</span></button>
+                ${can('logs.clear') ? `<button class="btn btn--danger-soft btn--sm" data-del-group="${esc(g.signature)}" title="Çökme grubu kaydını sil">${icon('trash')}<span>Sil</span></button>` : ''}
               </div>
             </td>
           </tr>`;
@@ -5149,8 +5150,31 @@ Status.acting = true;
             });
           });
         });
+
+        $$('[data-del-group]', body).forEach(b => {
+          b.addEventListener('click', () => this.deleteCrashGroup(b.dataset.delGroup));
+        });
       } catch (e) {
         body.innerHTML = `<tr><td colspan="6" class="text-danger ta-c">${esc(e.message)}</td></tr>`;
+      }
+    },
+
+    async deleteCrashGroup(signature) {
+      const ok = await dialog({
+        title: 'Çökme Grubu Kaydı Silinsin mi?',
+        message: 'Bu çökme grubu ve ilişkili geçmiş olay kayıtları panel veritabanından silinecektir.',
+        confirmText: 'Evet, Sil',
+        cancelText: 'Vazgeç',
+        tone: 'danger',
+        iconName: 'trash',
+      });
+      if (!ok) return;
+      try {
+        await Api.post('ops/crashes/group-delete', { signature });
+        toast('Çökme grubu kaydı temizlendi.', { type: 'success' });
+        await this.loadCrashGroups();
+      } catch (e) {
+        fail(e);
       }
     },
 

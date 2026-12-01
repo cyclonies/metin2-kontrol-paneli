@@ -339,4 +339,33 @@ TXT;
         $this->expectException(ApiError::class);
         Operations::updateCrashGroupStatus($sig, 'gecersiz_durum', $actor);
     }
+
+    public function testDeleteCrashGroupAndCleanupSuggestion(): void
+    {
+        $this->resetDb();
+
+        $sig = hash('sha256', 'quest_crash_group_test');
+        Operations::recordCrashEvent(
+            $sig,
+            '/usr/home/share/locale/europe/quest/qc.core',
+            'share_locale_europe_quest',
+            time(),
+            '?? ()',
+            'SIGABRT, Aborted',
+            'Sample bt'
+        );
+
+        $list = Operations::listCrashGroups();
+        $this->assertCount(1, $list['groups']);
+        $this->assertSame('rm -f /usr/home/share/locale/europe/quest/*.core', $list['groups'][0]['cleanup_suggestion']);
+
+        $actor = ['id' => 1, 'username' => 'tester', 'ip' => '127.0.0.1'];
+        $del = Operations::deleteCrashGroup($sig, $actor);
+        $this->assertTrue($del['deleted']);
+
+        $listAfter = Operations::listCrashGroups();
+        $this->assertCount(0, $listAfter['groups']);
+        $eventsLeft = Db::all('SELECT * FROM crash_events');
+        $this->assertCount(0, $eventsLeft);
+    }
 }

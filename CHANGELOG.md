@@ -2,6 +2,12 @@
 
 Sürüm notlarının tamamı `docs/releases/` altında ve GitHub Releases sayfasında tutulur.
 
+## [1.5.8] — Çökme gruplarını silme özelliği ve gerçek core dosya yolu temizlik önerisi
+
+- **Çökme Grupları (Kök Neden Analizi):**
+  - Sunucudan silinmiş veya eski çökme grubu kayıtlarını veritabanından temizleyebilmek için `POST ops/crashes/group-delete` uç noktası ve her satıra kırmızı **"Sil"** butonu eklendi (`logs.clear` yetkisi ve denetim kaydı ile).
+  - **"Temizlik Önerisi"** butonu artık sabit `/usr/game/cores/[servis]/*.core` şablonu yerine ilgili çökme olayının gerçek dosya yolundan (`crash_events.core_path`) üretilen doğru dizini kopyalar.
+
 ## [1.5.7] — Güvenlik (Protection) butonlarında CSP uyumlu event delegation düzeltmesi
 
 - **Güvenlik & Bütünlük Butonları (Detay, Risk Kabul, Sil, Doğrula, Onayla):**

@@ -465,7 +465,13 @@ final class Operations
             $g['count'] = (int) $g['count'];
             $g['first_seen'] = (int) $g['first_seen'];
             $g['last_seen'] = (int) $g['last_seen'];
-            $g['cleanup_suggestion'] = "rm -f /usr/game/cores/{$g['service']}/*.core";
+            $sampleEvent = Db::one('SELECT core_path FROM crash_events WHERE group_id = ? ORDER BY crashed_at DESC LIMIT 1', [$g['id']]);
+            if (!empty($sampleEvent['core_path'])) {
+                $dir = rtrim(dirname((string) $sampleEvent['core_path']), '/');
+                $g['cleanup_suggestion'] = "rm -f {$dir}/*.core";
+            } else {
+                $g['cleanup_suggestion'] = "rm -f /usr/game/cores/{$g['service']}/*.core";
+            }
         }
         unset($g);
 
@@ -494,6 +500,24 @@ final class Operations
         Audit::log('crash.status_update', $actor, $signature, ['status' => $status]);
 
         return ['signature' => $signature, 'status' => $status];
+    }
+
+    /**
+     * Bir çökme grubunu ve bağlı geçmiş kayıtlarını veritabanından temizler.
+     */
+    public static function deleteCrashGroup(string $signature, array $actor): array
+    {
+        $group = Db::one('SELECT id, service FROM crash_groups WHERE signature = ?', [$signature]);
+        if (!$group) {
+            throw ApiError::notFound('Çökme grubu bulunamadı.');
+        }
+
+        $gid = (int) $group['id'];
+        Db::exec('DELETE FROM crash_events WHERE group_id = ?', [$gid]);
+        Db::exec('DELETE FROM crash_groups WHERE id = ?', [$gid]);
+        Audit::log('crash.group_delete', $actor, $signature, ['service' => (string) ($group['service'] ?? '')]);
+
+        return ['deleted' => true, 'signature' => $signature];
     }
 
     /**
