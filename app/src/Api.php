@@ -1316,6 +1316,37 @@ final class Api
                 $i = $q();
                 return Proto::search(Ssh::connect(), $u, $i->enum('kind', array_keys(Proto::KINDS), 'Tür'), $i->str('q', 1, 100, 'Arama'));
             }],
+            'GET proto/fix-plan' => ['perm' => 'files.read', 'fn' => function (array $u) use ($q) {
+                $i = $q();
+                return Proto::fixPlan(
+                    Ssh::connect(), $u,
+                    $i->enum('kind', array_keys(Proto::KINDS), 'Tür'),
+                    $i->int('line', 1, 10_000_000, 'Satır'),
+                    $i->enum('type', ['columns', 'vnum', 'duplicate', 'orphan_name', 'missing_name'], 'Sorun türü'),
+                );
+            }],
+            'POST proto/fix' => ['perm' => 'files.write', 'fn' => function (array $u) use ($in) {
+                $i = $in();
+                $ops = $i->raw('ops');
+                if (!is_array($ops) || $ops === [] || count($ops) > 1000 || array_filter($ops, static fn($o) => !is_array($o))) {
+                    throw ApiError::validation('ops', 'Düzeltme listesi geçersiz (en fazla 1000).');
+                }
+                $ops = array_map(static fn(array $o) => [
+                    'op' => is_string($o['op'] ?? null) ? $o['op'] : '',
+                    'line' => (int) ($o['line'] ?? 0),
+                    'hash' => is_string($o['hash'] ?? null) ? $o['hash'] : '',
+                    'col' => (int) ($o['col'] ?? -1),
+                    'value' => is_string($o['value'] ?? null) ? substr($o['value'], 0, 1024) : null,
+                    'vnum' => is_string($o['vnum'] ?? null) ? substr($o['vnum'], 0, 32) : null,
+                ], array_values($ops));
+                return Proto::fix(
+                    Ssh::connect(null, null, $u), $u,
+                    $i->enum('kind', array_keys(Proto::KINDS), 'Tür'),
+                    $i->enum('file', array_keys(Proto::FIX_OPS), 'Dosya'),
+                    $ops,
+                    $i->bool('dry_run'),
+                );
+            }],
             'POST proto/save' => ['perm' => 'files.write', 'fn' => function (array $u) use ($in) {
                 $i = $in();
                 return Proto::save(

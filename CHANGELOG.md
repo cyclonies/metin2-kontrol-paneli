@@ -2,6 +2,17 @@
 
 Sürüm notlarının tamamı `docs/releases/` altında ve GitHub Releases sayfasında tutulur.
 
+## [Yayınlanmamış] — Proto Denetimi: listeden "Düzelt"
+
+- **Proto Denetimi'nde satır bazında düzeltme:** denetim listesindeki her sorunun yanında **Düzelt** düğmesi var (`files.write` yetkisi). Satır sütun adlarıyla açılır, ne yapılacağı seçilir, kaydetmeden önce önce/sonra önizlemesi gösterilir (`GET proto/fix-plan`, `POST proto/fix` + `dry_run`).
+  - **Sütun sayısı:** fazla sütunda hangi sütunun silineceği, eksik sütunda hangi konuma hangi değerin ekleneceği seçilir. En yakın sağlam satıra göre öneri işaretlenir; sonuçları farklı eşit öneriler varsa seçim kullanıcıya bırakılır. Aynı sütun sayısındaki diğer satırlara toplu uygulanabilir ("önerisi aynı olanları seç").
+  - **Tekrar / çakışma:** aynı vnum'u kullanan satırlar ve farklı oldukları sütunlar yan yana gösterilir; her satır için "kalsın / sil / vnum değiştir" seçilir (boş vnum önerilir, en az bir satır kalmak zorunda).
+  - **Geçersiz vnum:** yeni vnum verilir ya da satır silinir.
+  - **Yetim isim:** isim dosyasından silinir ya da bir şablon satır kopyalanarak proto'ya eklenir.
+  - **İsmi yok:** isim dosyasına vnum sırasına göre isim satırı eklenir.
+- Her işlem satırın kimliğiyle gelir; dosya arada değiştiyse hiçbir şey yazılmaz (409). Kullanılan bir vnum'a taşıma, başlık satırına dokunma ve aynı satıra iki işlem reddedilir. Kodlama, satır sonları ve dokunulmayan baytlar korunur; kayıttan önce `.m2panel.bak` yedeği alınır ve işlem denetim kaydına `proto.fix` olarak yazılır.
+- Denetim temiz çıktığında eski sorun listesi bellekte kalıyordu; artık sıfırlanıyor.
+
 ## [1.5.9] — Proto Denetimi: item_proto / mob_proto yapı kontrolü ve güvenli alan düzeltme
 
 - **Proto Denetimi (yeni sayfa):**
