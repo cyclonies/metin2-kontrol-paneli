@@ -70,6 +70,7 @@ $e = [Page::class, 'e'];
       <a class="nav__link" href="#backups" data-view-link="backups" data-perm="settings.manage" data-tip="Yedek Yöneticisi"><i data-i="database"></i><span>Yedekler</span></a>
       <a class="nav__link" href="#quests" data-view-link="quests" data-perm="files.write" data-tip="Quest Derleyici"><i data-i="zap"></i><span>Quest Derleyici</span></a>
       <a class="nav__link" href="#performance" data-view-link="performance" data-perm="dashboard" data-tip="Performans & RAM"><i data-i="activity"></i><span>Performans & RAM</span></a>
+      <a class="nav__link" href="#proto" data-view-link="proto" data-perm="files.read" data-tip="Proto Denetimi"><i data-i="list"></i><span>Proto Denetimi</span></a>
       <a class="nav__link" href="#diff" data-view-link="diff" data-perm="files.read" data-tip="Dosya Karşılaştırıcı"><i data-i="columns"></i><span>Dosya Diff</span></a>
       <a class="nav__link" href="#autopack" data-view-link="autopack" data-perm="settings.manage" data-tip="OtoPack Dağıtımı"><i data-i="download-cloud"></i><span>OtoPack Dağıtımı</span><em class="nav__tag">Yama</em></a>
       <a class="nav__link" href="#protection" data-view-link="protection" data-perm="protection.view" data-tip="Koruma &amp; İzleme"><i data-i="shield"></i><span>Koruma</span><em class="nav__count nav__count--warn" id="protection-nav-count" hidden>!</em></a>
@@ -824,6 +825,28 @@ $e = [Page::class, 'e'];
             <div id="diff-stats-box"></div>
           </div>
           <div id="diff-output-container" class="diff-viewer"></div>
+        </div>
+      </section>
+
+      <!-- ============ PROTO ============ -->
+      <section class="view" data-view="proto" aria-labelledby="h-proto">
+        <div class="page-head">
+          <div>
+            <h1 id="h-proto">Proto Denetimi</h1>
+            <p><code>item_proto</code> / <code>mob_proto</code> yapı hatalarını bulur (sütun kayması, tekrar eden vnum, isim dosyası uyumsuzluğu) ve tek alanı güvenle düzeltir. Kayıttan önce <code>.m2panel.bak</code> alınır; değişiklik db yeniden başlatılınca devreye girer.</p>
+          </div>
+          <div class="page-head__actions">
+            <select class="input input--sm" id="proto-kind" aria-label="Proto türü"><option value="item">item_proto</option><option value="mob">mob_proto</option></select>
+            <button class="btn btn--primary btn--sm" id="btn-proto-check"><i data-i="shield"></i><span>Denetle</span></button>
+          </div>
+        </div>
+        <div class="card mb-3" id="proto-check-box"><p class="muted sm">Dosyayı taramak için “Denetle”ye basın.</p></div>
+        <div class="card">
+          <form id="proto-find-form" style="display:flex; gap:8px; margin-bottom:12px;">
+            <input class="input" id="proto-q" placeholder="vnum (ör. 27001) veya isim (ör. iksir)" autocomplete="off" spellcheck="false" aria-label="Proto ara">
+            <button class="btn btn--secondary btn--sm" type="submit"><i data-i="search"></i><span>Ara</span></button>
+          </form>
+          <div id="proto-results"></div>
         </div>
       </section>
 

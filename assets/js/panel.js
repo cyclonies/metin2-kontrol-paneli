@@ -237,6 +237,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     backups: { title: 'Yedek Yöneticisi', perm: 'settings.manage' },
     quests: { title: 'Quest Derleyici', perm: 'files.write' },
     performance: { title: 'Performans & Bellek', perm: 'dashboard' },
+    proto: { title: 'Proto Denetimi', perm: 'files.read' },
     diff: { title: 'Dosya Karşılaştırıcı', perm: 'files.read' },
     autopack: { title: 'OtoPack Dağıtımı', perm: 'settings.manage' },
     protection: { title: 'Koruma ve Güvenlik İzleme', perm: 'protection.view' },
@@ -331,6 +332,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (name === 'quests') Quests.enter();
     if (name === 'performance') Perf.enter();
     if (name === 'diff') Diff.enter();
+    if (name === 'proto') ProtoView.enter();
     if (name === 'protection') Prot.enter();
     if (name === 'timeline') TimelineView.enter();
     if (name === 'serverinfo') ServerCardView.enter();
@@ -5974,6 +5976,103 @@ async loadCrashes() {
   };
 
   /* =====================================================================
+     Proto Denetimi (item_proto / mob_proto yapı kontrolü + tek alan düzeltme)
+     ===================================================================== */
+  const ProtoView = {
+    TYPES: {
+      columns: 'Sütun sayısı', vnum: 'Geçersiz vnum', duplicate: 'Tekrar / çakışma',
+      missing_name: 'İsmi yok', orphan_name: 'Yetim isim',
+    },
+    found: null,
+
+    enter() {
+      if (this._bound) return;
+      this._bound = true;
+      $('#btn-proto-check').addEventListener('click', () => this.check());
+      $('#proto-kind').addEventListener('change', () => {
+        $('#proto-check-box').innerHTML = '<p class="muted sm">Dosyayı taramak için “Denetle”ye basın.</p>';
+        $('#proto-results').innerHTML = '';
+      });
+      $('#proto-find-form').addEventListener('submit', e => { e.preventDefault(); this.find(); });
+      $('#proto-results').addEventListener('click', e => {
+        const btn = e.target.closest('[data-proto-save]');
+        if (btn) this.save(btn);
+      });
+    },
+
+    kind: () => $('#proto-kind').value,
+
+    async check() {
+      const box = $('#proto-check-box');
+      box.innerHTML = '<p class="muted sm">Dosya okunuyor ve denetleniyor…</p>';
+      try {
+        const r = await Api.get('proto/check', { kind: this.kind() });
+        const total = Object.values(r.counts).reduce((a, b) => a + b, 0);
+        const chips = Object.entries(r.counts).map(([t, n]) =>
+          `<span class="badge ${t === 'missing_name' || t === 'orphan_name' ? 'badge--warning' : 'badge--danger'}">${esc(this.TYPES[t] || t)}: ${n}</span>`).join(' ');
+        const head = `<p><strong>${esc(r.path)}</strong> · ${r.rows} satır · ${r.columns} sütun${r.names_path ? '' : ' · <span class="text-warn">isim dosyası bulunamadı, isim kontrolü atlandı</span>'}</p>`;
+        if (!total) {
+          box.innerHTML = head + '<p class="text-success">Yapı hatası bulunmadı.</p>';
+          return;
+        }
+        box.innerHTML = head + `<p>${chips}</p>` + (r.truncated ? `<p class="muted sm">İlk ${r.issues.length} sorun gösteriliyor.</p>` : '') +
+          `<div style="max-height:360px; overflow:auto;"><table class="table"><thead><tr><th>Satır</th><th>vnum</th><th>Tür</th><th>Açıklama</th></tr></thead><tbody>${
+            r.issues.map(i => `<tr><td class="mono">${i.line}</td><td class="mono">${esc(i.vnum)}</td><td>${esc(this.TYPES[i.type] || i.type)}</td><td>${esc(i.msg)}</td></tr>`).join('')
+          }</tbody></table></div>`;
+      } catch (e) {
+        box.innerHTML = `<p class="text-danger">${esc(e.message)}</p>`;
+      }
+    },
+
+    async find() {
+      const q = $('#proto-q').value.trim();
+      const box = $('#proto-results');
+      if (!q) return;
+      box.innerHTML = '<p class="muted sm">Aranıyor…</p>';
+      try {
+        const r = await Api.get('proto/find', { kind: this.kind(), q });
+        this.found = r;
+        if (!r.rows.length) { box.innerHTML = '<p class="muted sm">Eşleşme yok.</p>'; return; }
+        const canWrite = can('files.write');
+        box.innerHTML = `<p class="muted sm">${r.rows.length} satır · kodlama: ${esc(r.encoding)}${r.rows.length >= 50 ? ' · ilk 50 sonuç' : ''}</p>` +
+          r.rows.map((row, ri) => `
+            <details class="mb-3"${r.rows.length === 1 ? ' open' : ''}>
+              <summary><strong class="mono">${esc(row.f[0])}</strong> ${esc(row.f[1] || '')} <span class="muted sm">· satır ${row.line}</span></summary>
+              <table class="table"><tbody>${row.f.map((v, ci) => `
+                <tr><td class="muted sm mono">${esc(r.header?.[ci] ?? '#' + ci)}</td>
+                <td>${ci === 0 || !canWrite ? `<span class="mono">${esc(v)}</span>` : `<input class="input input--sm mono" value="${esc(v)}" data-row="${ri}" data-col="${ci}" aria-label="${esc(r.header?.[ci] ?? 'Sütun ' + ci)}">`}</td>
+                <td>${ci === 0 || !canWrite ? '' : `<button class="btn btn--secondary btn--sm" type="button" data-proto-save="${ri}:${ci}">Kaydet</button>`}</td></tr>`).join('')}
+              </tbody></table>
+            </details>`).join('');
+      } catch (e) {
+        box.innerHTML = `<p class="text-danger">${esc(e.message)}</p>`;
+      }
+    },
+
+    async save(btn) {
+      const [ri, ci] = btn.dataset.protoSave.split(':').map(Number);
+      const row = this.found.rows[ri];
+      const input = $(`#proto-results input[data-row="${ri}"][data-col="${ci}"]`);
+      const old = row.f[ci];
+      const value = input.value;
+      if (value === old) { toast('Değer değişmedi.'); return; }
+      const col = this.found.header?.[ci] ?? '#' + ci;
+      const ok = await dialog({
+        title: `vnum ${row.f[0]} · ${col}`,
+        message: `<code>${esc(old)}</code> → <code>${esc(value)}</code><br>Dosyanın yanına <code>.m2panel.bak</code> yedeği alınır. Değişiklik db yeniden başlatılınca devreye girer; client tarafındaki proto ayrıca güncellenmelidir.`,
+        confirmText: 'Kaydet', tone: 'primary', iconName: 'save',
+      });
+      if (!ok) return;
+      btn.disabled = true;
+      try {
+        await Api.post('proto/save', { kind: this.found.kind, vnum: row.f[0], col: ci, old, value });
+        row.f[ci] = value;
+        toast('Kaydedildi. db yeniden başlatılınca devreye girer.', { type: 'success' });
+      } catch (e) { fail(e); } finally { btn.disabled = false; }
+    },
+  };
+
+  /* =====================================================================
      K1: Koruma ve Güvenlik İzleme (Protection)
      ===================================================================== */
   const TimelineView = {
@@ -6717,7 +6816,7 @@ async loadCrashes() {
         const badge = $('#prot-score-grade');
         if (badge) {
           badge.textContent = `${sc.grade} (${sc.score}/100)`;
-          badge.className = 'badge ' + (sc.score >= 90 ? 'badge--success' : (sc.score >= 75 ? 'badge--info' : (sc.score >= 60 ? 'badge--warn' : 'badge--danger')));
+          badge.className = 'badge ' + (sc.score >= 90 ? 'badge--success' : (sc.score >= 75 ? 'badge--info' : (sc.score >= 60 ? 'badge--warning' : 'badge--danger')));
         }
         const expl = $('#prot-score-explanation');
         if (expl) expl.textContent = sc.explanation || '';

@@ -2,6 +2,14 @@
 
 Sürüm notlarının tamamı `docs/releases/` altında ve GitHub Releases sayfasında tutulur.
 
+## [1.5.9] — Proto Denetimi: item_proto / mob_proto yapı kontrolü ve güvenli alan düzeltme
+
+- **Proto Denetimi (yeni sayfa):**
+  - `item_proto.txt` / `mob_proto.txt` taranır: başlıkla tutmayan sütun sayısı, geçersiz vnum, tekrar eden vnum ve çakışan aralıklar, `*_names.txt` ile uyumsuz (ismi olmayan / yetim) kayıtlar listelenir (`GET proto/check`).
+  - vnum veya isimle arama; satır sütun adlarıyla açılır ve tek alan düzeltilebilir (`GET proto/find`, `POST proto/save`, `files.write` yetkisi ve denetim kaydı ile).
+  - Kayıt yalnızca değişen alanı yazar, dosyanın kodlaması korunur; öncesinde `.m2panel.bak` yedeği alınır (Dosya Diff ile karşılaştırılabilir). Sekme/satır sonu içeren, boş veya bu arada değişmiş alanlar reddedilir.
+- **Düzeltme:** Güvenlik puanı rozetindeki tanımsız `badge--warn` sınıfı `badge--warning` olarak düzeltildi.
+
 ## [1.5.8] — Çökme gruplarını silme özelliği ve gerçek core dosya yolu temizlik önerisi
 
 - **Çökme Grupları (Kök Neden Analizi):**

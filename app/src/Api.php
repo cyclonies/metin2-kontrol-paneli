@@ -1311,6 +1311,22 @@ final class Api
             'POST ops/quest/compile' => ['perm' => 'files.write', 'fn' => fn(array $u) => Operations::questCompile(Ssh::connect(null, null, $u), $in()->str('file', 1, 250, 'Quest dosyası'), $u)],
             'GET ops/quest/list' => ['perm' => 'files.read', 'fn' => fn() => Operations::questList(Ssh::connect())],
             'GET ops/quest/read' => ['perm' => 'files.read', 'fn' => fn(array $u) => Operations::questRead(Ssh::connect(), $q()->str('file', 1, 250, 'Dosya'), $u)],
+            'GET proto/check' => ['perm' => 'files.read', 'fn' => fn(array $u) => Proto::inspect(Ssh::connect(), $u, $q()->enum('kind', array_keys(Proto::KINDS), 'Tür'))],
+            'GET proto/find' => ['perm' => 'files.read', 'fn' => function (array $u) use ($q) {
+                $i = $q();
+                return Proto::search(Ssh::connect(), $u, $i->enum('kind', array_keys(Proto::KINDS), 'Tür'), $i->str('q', 1, 100, 'Arama'));
+            }],
+            'POST proto/save' => ['perm' => 'files.write', 'fn' => function (array $u) use ($in) {
+                $i = $in();
+                return Proto::save(
+                    Ssh::connect(null, null, $u), $u,
+                    $i->enum('kind', array_keys(Proto::KINDS), 'Tür'),
+                    $i->str('vnum', 1, 32, 'vnum'),
+                    $i->int('col', 1, 500, 'Sütun'),
+                    (string) ($i->raw('old') ?? ''),
+                    $i->any('value', 1024, 'Değer'),
+                );
+            }],
             'POST ops/quest/save' => ['perm' => 'files.write', 'fn' => fn(array $u) => Operations::questSave(Ssh::connect(null, null, $u), $in()->str('file', 1, 250, 'Quest dosyası'), (string) ($in()->raw('content') ?? ''), $u)],
             // backupsList() zaten ['backups' => [...], 'count' => N] döndürüyor; bir kez daha
             // sarmalanınca istemciye {"backups":{"backups":[...]}} gidiyordu ve arayüz listeyi
