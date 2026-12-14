@@ -5998,15 +5998,22 @@ async loadCrashes() {
         const btn = e.target.closest('[data-proto-save]');
         if (btn) this.save(btn);
       });
+      $('#proto-check-box').addEventListener('click', e => {
+        const btn = e.target.closest('[data-proto-fix]');
+        if (btn && this.issues[Number(btn.dataset.protoFix)]) this.openFix(this.issues[Number(btn.dataset.protoFix)]);
+      });
     },
+    issues: [],
 
     kind: () => $('#proto-kind').value,
 
     async check() {
       const box = $('#proto-check-box');
+      this.issues = [];
       box.innerHTML = '<p class="muted sm">Dosya okunuyor ve denetleniyor…</p>';
       try {
         const r = await Api.get('proto/check', { kind: this.kind() });
+        this.issues = r.issues;
         const total = Object.values(r.counts).reduce((a, b) => a + b, 0);
         const chips = Object.entries(r.counts).map(([t, n]) =>
           `<span class="badge ${t === 'missing_name' || t === 'orphan_name' ? 'badge--warning' : 'badge--danger'}">${esc(this.TYPES[t] || t)}: ${n}</span>`).join(' ');
@@ -6015,10 +6022,14 @@ async loadCrashes() {
           box.innerHTML = head + '<p class="text-success">Yapı hatası bulunmadı.</p>';
           return;
         }
+        const canFix = can('files.write');
         box.innerHTML = head + `<p>${chips}</p>` + (r.truncated ? `<p class="muted sm">İlk ${r.issues.length} sorun gösteriliyor.</p>` : '') +
-          `<div style="max-height:360px; overflow:auto;"><table class="table"><thead><tr><th>Satır</th><th>vnum</th><th>Tür</th><th>Açıklama</th></tr></thead><tbody>${
-            r.issues.map(i => `<tr><td class="mono">${i.line}</td><td class="mono">${esc(i.vnum)}</td><td>${esc(this.TYPES[i.type] || i.type)}</td><td>${esc(i.msg)}</td></tr>`).join('')
+          (canFix ? '<p class="muted sm">“Düzelt” satırı açar, ne yapılacağını seçersiniz; kaydetmeden önce önce/sonra önizlemesi gösterilir.</p>' : '') +
+          `<div style="max-height:360px; overflow:auto;"><table class="table"><thead><tr><th>Satır</th><th>vnum</th><th>Tür</th><th>Açıklama</th>${canFix ? '<th></th>' : ''}</tr></thead><tbody>${
+            r.issues.map((i, n) => `<tr><td class="mono">${i.line}</td><td class="mono">${esc(i.vnum)}</td><td>${esc(this.TYPES[i.type] || i.type)}</td><td>${esc(i.msg)}</td>${
+              canFix ? `<td>${this.FIXABLE.includes(i.type) ? `<button class="btn btn--secondary btn--sm" type="button" data-proto-fix="${n}"><i data-i="edit"></i><span>Düzelt</span></button>` : ''}</td>` : ''}</tr>`).join('')
           }</tbody></table></div>`;
+        if (typeof hydrateIcons === 'function') hydrateIcons(box);
       } catch (e) {
         box.innerHTML = `<p class="text-danger">${esc(e.message)}</p>`;
       }
@@ -6069,6 +6080,277 @@ async loadCrashes() {
         row.f[ci] = value;
         toast('Kaydedildi. db yeniden başlatılınca devreye girer.', { type: 'success' });
       } catch (e) { fail(e); } finally { btn.disabled = false; }
+    },
+
+    /* ---------- Hataları düzelt: plan → seçim → önizleme → uygula ---------- */
+    FIXABLE: ['columns', 'vnum', 'duplicate', 'orphan_name', 'missing_name'],
+
+    modal(title) {
+      const ov = document.createElement('div');
+      ov.className = 'modal-overlay';
+      ov.innerHTML = `<div class="modal modal--xl" role="dialog" aria-modal="true" aria-labelledby="pf-title">
+        <div class="modal__body"><h3 class="modal__title" id="pf-title">${esc(title)}</h3><div data-pf-body><p class="muted sm">Yükleniyor…</p></div></div>
+        <div class="modal__foot" data-pf-foot><button class="btn btn--secondary" type="button" data-pf="close">Kapat</button></div>
+      </div>`;
+      document.body.appendChild(ov);
+      void ov.offsetWidth;
+      ov.classList.add('is-open');
+      const onKey = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } };
+      const close = () => {
+        document.removeEventListener('keydown', onKey, true);
+        ov.classList.remove('is-open');
+        setTimeout(() => ov.remove(), 180);
+      };
+      document.addEventListener('keydown', onKey, true);
+      ov.addEventListener('mousedown', e => { if (e.target === ov) close(); });
+      ov.addEventListener('click', e => { if (e.target.closest('[data-pf="close"]')) close(); });
+      return { el: ov, body: ov.querySelector('[data-pf-body]'), foot: ov.querySelector('[data-pf-foot]'), close };
+    },
+
+    colName(plan, i) { return plan.header?.[i] ?? `#${i}`; },
+
+    async openFix(issue) {
+      const m = this.modal(`Satır ${issue.line} · vnum ${issue.vnum} · ${this.TYPES[issue.type] || issue.type}`);
+      let plan;
+      try {
+        plan = await Api.get('proto/fix-plan', { kind: this.kind(), line: issue.line, type: issue.type });
+      } catch (e) {
+        m.body.innerHTML = `<p class="text-danger">${esc(e.message)}</p>`;
+        return;
+      }
+      const ctx = { m, plan, issue };
+      this.renderChoice(ctx);
+    },
+
+    renderChoice(ctx) {
+      const { m, plan } = ctx;
+      const view = { columns: 'fixColumns', duplicate: 'fixDuplicate', vnum: 'fixVnum', orphan_name: 'fixOrphan', missing_name: 'fixMissing' }[plan.type];
+      m.body.innerHTML = `<p class="modal__text">${esc(ctx.issue.msg)}</p>${this[view](plan)}<div data-pf-err class="text-danger sm" role="alert"></div>`;
+      m.foot.innerHTML = `<button class="btn btn--secondary" type="button" data-pf="close">Vazgeç</button>
+        <button class="btn btn--primary" type="button" data-pf-next>Önizle</button>`;
+      m.foot.querySelector('[data-pf-next]').addEventListener('click', () => this.preview(ctx));
+      if (plan.type === 'columns') this.bindColumns(m.el, plan);
+    },
+
+    /* Fazla/eksik sütun: hangi sütun olduğu seçilir; öneri varsa işaretlenir, belirsizse seçim kullanıcıda. */
+    fixColumns(plan) {
+      const row = plan.rows[0];
+      const ref = plan.reference;
+      const extra = row.f.length - plan.cols;
+      if (Math.abs(extra) !== 1) {
+        return `<p class="text-warn">Satırda ${row.f.length} sütun var, başlıkta ${plan.cols}. ${Math.abs(extra)} sütunluk fark tek adımda güvenle düzeltilemiyor: önce birini düzeltip yeniden denetleyin ya da satırı aramadan elle düzenleyin.</p>` +
+          this.rowTable(plan, [['Bu satır', row.f], ...(ref ? [[`Örnek (satır ${ref.line})`, ref.f]] : [])], extra > 0 ? 'drop' : 'insert');
+      }
+      const note = plan.best === null
+        ? '<p class="text-warn sm">Hangi sütunun fazla/eksik olduğu kesin değil; lütfen siz seçin.</p>'
+        : `<p class="muted sm">Örnek satıra en çok uyan seçim işaretlendi (<strong>${esc(extra > 0 ? '#' + plan.best + ' silinsin' : '#' + plan.best + ' konumuna eklensin')}</strong>). Değiştirebilirsiniz; önizlemede kontrol edin.</p>`;
+      const sim = plan.similar.length ? `
+        <details class="mb-3" data-pf-similar><summary>Aynı sütun sayısında <strong>${plan.similar.length}</strong> satır daha var. Seçtiğiniz düzeltmeyi bunlara da uygula</summary>
+          <p class="sm" style="margin:8px 0; display:flex; gap:8px; flex-wrap:wrap;">
+            <button class="btn btn--secondary btn--sm" type="button" data-pf-sim="match">Önerisi aynı olanları seç</button>
+            <button class="btn btn--secondary btn--sm" type="button" data-pf-sim="all">Hepsini seç</button>
+            <button class="btn btn--secondary btn--sm" type="button" data-pf-sim="none">Temizle</button></p>
+          <div style="max-height:220px; overflow:auto;"><table class="table"><tbody>${plan.similar.map((s, i) => `
+            <tr><td><input type="checkbox" class="check" data-pf-simrow="${i}" aria-label="Satır ${s.line}"></td>
+            <td class="mono">${s.line}</td><td class="mono">${esc(s.f[0])}</td><td>${esc(s.f[1] || '')}</td>
+            <td class="muted sm">${s.best === null ? 'öneri yok' : 'öneri: #' + s.best + ' ' + esc(this.colName(plan, s.best))}</td></tr>`).join('')}
+          </tbody></table></div>
+        </details>` : '';
+      return note + this.rowTable(plan, [['Bu satır', row.f], ...(ref ? [[`Örnek (satır ${ref.line})`, ref.f]] : [])], extra > 0 ? 'drop' : 'insert') + sim;
+    },
+
+    /* Satırı sütun sütun gösterir; mode: drop (silinecek sütun seçimi) / insert (eklenecek konum + değer). */
+    rowTable(plan, cols, mode) {
+      const row = cols[0][1];
+      const ref = cols[1]?.[1] || [];
+      const n = Math.max(row.length, ref.length) + (mode === 'insert' ? 1 : 0);
+      const pick = (i) => {
+        if (mode === 'drop' && i >= 1 && i < row.length) {
+          return `<label class="sm" style="white-space:nowrap;"><input type="radio" name="pf-col" value="${i}"${plan.best === i ? ' checked' : ''}> sil${plan.best === i ? ' <span class="badge badge--info">önerilen</span>' : ''}</label>`;
+        }
+        if (mode === 'insert' && i >= 1 && i <= row.length) {
+          return `<label class="sm" style="white-space:nowrap;"><input type="radio" name="pf-col" value="${i}"${plan.best === i ? ' checked' : ''}> önüne ekle${plan.best === i ? ' <span class="badge badge--info">önerilen</span>' : ''}</label>`;
+        }
+        return '';
+      };
+      const def = v => (v === undefined || v === '' || !isNaN(Number(v))) ? '0' : v;
+      return `${mode === 'insert' ? `<div class="field" style="margin-bottom:10px;"><label class="label" for="pf-value">Eklenecek değer</label>
+          <input class="input mono" id="pf-value" value="${esc(def(ref[plan.best ?? 1]))}" autocomplete="off" spellcheck="false">
+          <span class="hint">Seçtiğiniz konuma bu değer yeni bir sütun olarak eklenir; sağdaki alanlar bir sütun kayar.</span></div>` : ''}
+        <div style="max-height:340px; overflow:auto;"><table class="table"><thead><tr><th>#</th><th>Başlık</th>${cols.map(c => `<th>${esc(c[0])}</th>`).join('')}<th></th></tr></thead><tbody>${
+          Array.from({ length: n }, (_, i) => `<tr><td class="mono muted sm">${i}</td><td class="mono sm">${esc(plan.header?.[i] ?? '—')}</td>${
+            cols.map(c => `<td class="mono">${i < c[1].length ? esc(c[1][i]) : '<span class="muted">—</span>'}</td>`).join('')}<td>${pick(i)}</td></tr>`).join('')
+        }</tbody></table></div>`;
+    },
+
+    bindColumns(el, plan) {
+      const boxes = () => [...el.querySelectorAll('[data-pf-simrow]')];
+      const chosen = () => Number(el.querySelector('input[name="pf-col"]:checked')?.value || 0);
+      el.querySelectorAll('[data-pf-sim]').forEach(b => b.addEventListener('click', () => {
+        const mode = b.dataset.pfSim;
+        boxes().forEach(x => {
+          const s = plan.similar[Number(x.dataset.pfSimrow)];
+          x.checked = mode === 'all' || (mode === 'match' && chosen() > 0 && s.best === chosen());
+        });
+      }));
+      const ref = plan.reference?.f || [];
+      el.querySelectorAll('input[name="pf-col"]').forEach(r => r.addEventListener('change', () => {
+        const v = el.querySelector('#pf-value');
+        if (v) { const x = ref[Number(r.value)]; v.value = (x === undefined || x === '' || !isNaN(Number(x))) ? '0' : x; }
+      }));
+    },
+
+    fixDuplicate(plan) {
+      const differ = [];
+      const max = Math.max(...plan.rows.map(r => r.f.length));
+      for (let i = 1; i < max; i++) {
+        if (new Set(plan.rows.map(r => r.f[i] ?? '∅')).size > 1) differ.push(i);
+      }
+      return `<p class="muted sm">Aynı vnum'u kullanan satırlar aşağıda. db yalnızca birini yükler; hangisinin kalacağına siz karar verin. En az bir satır olduğu gibi kalmalı.</p>
+        ${plan.rows.map((r, i) => `<div class="card mb-3" style="padding:12px;">
+          <p><strong class="mono">satır ${r.line}</strong> · <span class="mono">${esc(r.f[0])}</span> ${esc(r.f[1] || '')} <span class="muted sm">· ${r.f.length} sütun</span></p>
+          <p class="sm" style="display:flex; gap:16px; flex-wrap:wrap; align-items:center;">
+            <label><input type="radio" name="pf-dup-${i}" value="keep" checked> Olduğu gibi kalsın</label>
+            <label><input type="radio" name="pf-dup-${i}" value="delete"> Satırı sil</label>
+            <label><input type="radio" name="pf-dup-${i}" value="vnum"> vnum'u değiştir:</label>
+            <input class="input input--sm mono" style="width:140px;" data-pf-dupv="${i}" value="${esc(String(plan.free_vnum))}" aria-label="Yeni vnum (satır ${r.line})">
+          </p></div>`).join('')}
+        ${differ.length ? `<details><summary>Satırların farklı olduğu ${differ.length} sütun</summary><div style="max-height:260px; overflow:auto;"><table class="table"><thead><tr><th>Sütun</th>${plan.rows.map(r => `<th>satır ${r.line}</th>`).join('')}</tr></thead><tbody>${
+          differ.map(i => `<tr><td class="mono sm">${esc(this.colName(plan, i))}</td>${plan.rows.map(r => `<td class="mono">${esc(r.f[i] ?? '—')}</td>`).join('')}</tr>`).join('')
+        }</tbody></table></div></details>` : '<p class="muted sm">Satırlar vnum dışında birebir aynı.</p>'}`;
+    },
+
+    fixVnum(plan) {
+      const r = plan.rows[0];
+      return `<p class="sm" style="display:flex; gap:16px; flex-wrap:wrap; align-items:center;">
+          <label><input type="radio" name="pf-act" value="vnum" checked> vnum'u şuna çevir:</label>
+          <input class="input input--sm mono" style="width:140px;" id="pf-vnum" value="${esc(String(plan.free_vnum))}" aria-label="Yeni vnum">
+          <label><input type="radio" name="pf-act" value="delete"> Satırı sil</label></p>
+        <p class="muted sm">Satır: <span class="mono">${esc(r.f.slice(0, 4).join(' · '))}</span></p>`;
+    },
+
+    fixOrphan(plan) {
+      const r = plan.rows[0];
+      const t = plan.template;
+      return `<p><span class="mono">${esc(r.f[0])}</span> <strong>${esc(r.f[1] || '')}</strong> <span class="muted sm">· ${esc(plan.names_path || '')} satır ${r.line}</span></p>
+        <div class="form-stack">
+          <label class="sm"><input type="radio" name="pf-act" value="delete" checked> İsim dosyasından bu satırı sil <span class="muted">(eşyası artık yoksa)</span></label>
+          <label class="sm"><input type="radio" name="pf-act" value="clone"> Proto'ya ekle: aşağıdaki şablon satırı kopyalanır, vnum ${esc(r.f[0])} yapılır</label>
+          <div class="field" style="display:flex; gap:12px; flex-wrap:wrap; padding-left:22px;">
+            <span><label class="label" for="pf-tpl">Şablon vnum</label><input class="input input--sm mono" id="pf-tpl" value="${esc(t?.f[0] || '')}" style="width:140px;"></span>
+            <span><label class="label" for="pf-name">Proto'daki ad (2. sütun)</label><input class="input input--sm" id="pf-name" value="${esc(r.f[1] || '')}" style="width:260px;"></span>
+          </div>
+          <span class="hint" style="padding-left:22px;">${t ? `Önerilen şablon: satır ${t.line} · ${esc(t.f[0])} ${esc(t.f[1] || '')}. Kopyanın tür, değer ve diğer alanları şablonla aynı olur; gerekirse sonra aramadan düzeltin.` : 'Uygun şablon bulunamadı; bir vnum yazın.'}</span>
+        </div>`;
+    },
+
+    fixMissing(plan) {
+      const r = plan.rows[0];
+      return `<p class="muted sm">${esc(plan.names_path || '')} dosyasına vnum <span class="mono">${esc(r.f[0])}</span> için isim satırı eklenir (vnum sırasına göre yerleştirilir).</p>
+        <div class="field"><label class="label" for="pf-name">İsim</label><input class="input" id="pf-name" value="${esc(plan.name || '')}" autocomplete="off"></div>`;
+    },
+
+    /* Seçimden işlem listesi üretir. @returns {Promise<{file:string, ops:object[]}>} */
+    async collect(ctx) {
+      const { m, plan } = ctx;
+      const el = m.el;
+      const row = plan.rows[0];
+      const val = sel => el.querySelector(sel)?.value ?? '';
+      const act = () => el.querySelector('input[name="pf-act"]:checked')?.value;
+      switch (plan.type) {
+        case 'columns': {
+          const col = Number(val('input[name="pf-col"]:checked') || 0);
+          if (!col) throw new Error('Önce hangi sütunun düzeltileceğini seçin.');
+          const extra = row.f.length - plan.cols;
+          const op = extra > 0 ? { op: 'drop_col', col } : { op: 'insert_col', col, value: val('#pf-value') };
+          if (op.op === 'insert_col' && !op.value.trim()) throw new Error('Eklenecek değer boş olamaz.');
+          const lines = [row, ...[...el.querySelectorAll('[data-pf-simrow]:checked')].map(x => plan.similar[Number(x.dataset.pfSimrow)])];
+          return { file: 'proto', ops: lines.map(r => ({ ...op, line: r.line, hash: r.hash })) };
+        }
+        case 'duplicate': {
+          const ops = [];
+          plan.rows.forEach((r, i) => {
+            const a = el.querySelector(`input[name="pf-dup-${i}"]:checked`).value;
+            if (a === 'delete') ops.push({ op: 'delete_line', line: r.line, hash: r.hash });
+            if (a === 'vnum') ops.push({ op: 'set_vnum', line: r.line, hash: r.hash, value: val(`[data-pf-dupv="${i}"]`).trim() });
+          });
+          if (!ops.length) throw new Error('Hiçbir satır için işlem seçmediniz.');
+          if (ops.length >= plan.rows.length) throw new Error('En az bir satır olduğu gibi kalmalı.');
+          return { file: 'proto', ops };
+        }
+        case 'vnum':
+          return { file: 'proto', ops: [act() === 'delete' ? { op: 'delete_line', line: row.line, hash: row.hash } : { op: 'set_vnum', line: row.line, hash: row.hash, value: val('#pf-vnum').trim() }] };
+        case 'orphan_name': {
+          if (act() === 'delete') return { file: 'names', ops: [{ op: 'delete_line', line: row.line, hash: row.hash }] };
+          const tv = val('#pf-tpl').trim();
+          let t = plan.template && plan.template.f[0] === tv ? plan.template : null;
+          if (!t) {
+            if (!/^\d+$/.test(tv)) throw new Error('Şablon için bir vnum yazın.');
+            const r = await Api.get('proto/find', { kind: this.kind(), q: tv });
+            t = r.rows[0];
+            if (!t) throw new Error(`Şablon vnum ${tv} proto'da bulunamadı.`);
+          }
+          return { file: 'proto', ops: [{ op: 'clone_row', line: t.line, hash: t.hash, vnum: row.f[0].trim(), value: val('#pf-name') }] };
+        }
+        case 'missing_name': {
+          const name = val('#pf-name');
+          if (!name.trim()) throw new Error('İsim boş olamaz.');
+          return { file: 'names', ops: [{ op: 'append_name', vnum: row.f[0].trim(), value: name }] };
+        }
+      }
+      throw new Error('Bu sorun türü için düzeltme yok.');
+    },
+
+    async preview(ctx) {
+      const { m, plan } = ctx;
+      const err = m.el.querySelector('[data-pf-err]');
+      err.textContent = '';
+      let req;
+      try {
+        req = await this.collect(ctx);
+        const r = await Api.post('proto/fix', { kind: this.kind(), ...req, dry_run: true });
+        ctx.req = req;
+        this.renderPreview(ctx, r);
+      } catch (e) {
+        err.textContent = e.message;
+      }
+    },
+
+    renderPreview(ctx, r) {
+      const { m, plan } = ctx;
+      const head = r.file === 'names' ? ['VNUM', 'İSİM'] : (plan.header || []);
+      const LABEL = { delete_line: 'silinecek', drop_col: 'sütun silinecek', insert_col: 'sütun eklenecek', set_vnum: 'vnum değişecek', clone_row: 'yeni satır (kopya)', append_name: 'yeni isim satırı' };
+      const SHOW = 50;
+      const cell = (v, other, tone) => `<td class="mono"${v !== undefined && v !== other ? ` style="background:var(--${tone}-soft);"` : ''}>${v === undefined ? '' : esc(v)}</td>`;
+      const one = c => {
+        const n = Math.max(head.length, c.before?.length || 0, c.after?.length || 0);
+        const idx = Array.from({ length: n }, (_, i) => i);
+        return `<p class="sm" style="margin:10px 0 4px;"><strong>satır ${c.line}</strong> · ${esc(LABEL[c.op] || c.op)}</p>
+          <div style="overflow:auto;"><table class="table"><thead><tr><th></th>${idx.map(i => `<th class="mono sm">${esc(head[i] ?? '#' + i)}</th>`).join('')}</tr></thead><tbody>
+            ${c.before ? `<tr><td class="sm muted">Önce</td>${idx.map(i => cell(c.before[i], c.after ? c.after[i] : null, 'danger')).join('')}</tr>` : ''}
+            ${c.after ? `<tr><td class="sm muted">Sonra</td>${idx.map(i => cell(c.after[i], c.before ? c.before[i] : null, 'success')).join('')}</tr>` : ''}
+          </tbody></table></div>`;
+      };
+      m.body.innerHTML = `<p class="modal__text"><strong>${esc(r.path)}</strong> dosyasında ${r.changes.length} satır değişecek. Kaydetmeden önce dosyanın yanına <code>.m2panel.bak</code> yedeği alınır; değişiklik db yeniden başlatılınca devreye girer, client tarafındaki proto ayrıca güncellenmelidir.</p>
+        <div style="max-height:420px; overflow:auto;">${r.changes.slice(0, SHOW).map(one).join('')}</div>
+        ${r.changes.length > SHOW ? `<p class="muted sm">İlk ${SHOW} değişiklik gösteriliyor, toplam ${r.changes.length}.</p>` : ''}
+        <div data-pf-err class="text-danger sm" role="alert"></div>`;
+      m.foot.innerHTML = `<button class="btn btn--secondary" type="button" data-pf-back>Geri</button>
+        <button class="btn btn--primary" type="button" data-pf-apply>${r.changes.length > 1 ? `${r.changes.length} satırı kaydet` : 'Kaydet'}</button>`;
+      m.foot.querySelector('[data-pf-back]').addEventListener('click', () => this.renderChoice(ctx));
+      const btn = m.foot.querySelector('[data-pf-apply]');
+      btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        try {
+          const res = await Api.post('proto/fix', { kind: this.kind(), ...ctx.req, dry_run: false });
+          m.close();
+          toast(`Kaydedildi (${res.changes.length} satır). Yedek: ${res.backup}. db yeniden başlatılınca devreye girer.`, { type: 'success' });
+          this.check();
+        } catch (e) {
+          m.el.querySelector('[data-pf-err]').textContent = e.message;
+          btn.disabled = false;
+        }
+      });
     },
   };
 

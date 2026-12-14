@@ -833,7 +833,7 @@ $e = [Page::class, 'e'];
         <div class="page-head">
           <div>
             <h1 id="h-proto">Proto Denetimi</h1>
-            <p><code>item_proto</code> / <code>mob_proto</code> yapı hatalarını bulur (sütun kayması, tekrar eden vnum, isim dosyası uyumsuzluğu) ve tek alanı güvenle düzeltir. Kayıttan önce <code>.m2panel.bak</code> alınır; değişiklik db yeniden başlatılınca devreye girer.</p>
+            <p><code>item_proto</code> / <code>mob_proto</code> yapı hatalarını bulur (sütun kayması, tekrar eden vnum, isim dosyası uyumsuzluğu) ve listeden satır satır düzeltir (önce/sonra önizlemesiyle) ya da aramadan tek alanı değiştirir. Kayıttan önce <code>.m2panel.bak</code> alınır; değişiklik db yeniden başlatılınca devreye girer.</p>
           </div>
           <div class="page-head__actions">
             <select class="input input--sm" id="proto-kind" aria-label="Proto türü"><option value="item">item_proto</option><option value="mob">mob_proto</option></select>
