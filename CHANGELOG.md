@@ -2,7 +2,7 @@
 
 Sürüm notlarının tamamı `docs/releases/` altında ve GitHub Releases sayfasında tutulur.
 
-## [Yayınlanmamış] — Proto Denetimi: listeden "Düzelt"
+## [1.5.10] — Proto Denetimi: listeden satır bazında "Düzelt"
 
 - **Proto Denetimi'nde satır bazında düzeltme:** denetim listesindeki her sorunun yanında **Düzelt** düğmesi var (`files.write` yetkisi). Satır sütun adlarıyla açılır, ne yapılacağı seçilir, kaydetmeden önce önce/sonra önizlemesi gösterilir (`GET proto/fix-plan`, `POST proto/fix` + `dry_run`).
   - **Sütun sayısı:** fazla sütunda hangi sütunun silineceği, eksik sütunda hangi konuma hangi değerin ekleneceği seçilir. En yakın sağlam satıra göre öneri işaretlenir; sonuçları farklı eşit öneriler varsa seçim kullanıcıya bırakılır. Aynı sütun sayısındaki diğer satırlara toplu uygulanabilir ("önerisi aynı olanları seç").
